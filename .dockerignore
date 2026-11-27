@@ -1,0 +1,12 @@
+**/.git
+**/.vs
+**/bin
+**/obj
+**/*.user
+**/appsettings.Development.json
+**/secrets.json
+.env
+.env.*
+!.env.example
+docs
+*.md

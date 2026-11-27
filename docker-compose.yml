@@ -1,0 +1,59 @@
+# Chạy thử toàn bộ hệ thống:
+#   cp .env.example .env   (điền giá trị thật)   rồi   docker compose up -d --build
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    ports:
+      - "3307:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Hãy đặt MYSQL_ROOT_PASSWORD trong .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-schoolproject}
+      MYSQL_USER: ${MYSQL_USER:-schoolproject}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Hãy đặt MYSQL_PASSWORD trong .env}
+      TZ: Asia/Ho_Chi_Minh
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      ASPNETCORE_ENVIRONMENT: Production
+
+      ConnectionStrings__DefaultConnection: "Server=db;Port=3306;Database=${MYSQL_DATABASE:-schoolproject};User=${MYSQL_USER:-schoolproject};Password=${MYSQL_PASSWORD};"
+      Database__ServerVersion: "8.0.36"
+
+      Jwt__Key: ${JWT_KEY:?Hãy đặt JWT_KEY trong .env}
+      Cors__AllowedOrigins__0: ${CORS_ORIGIN:?Hãy đặt CORS_ORIGIN trong .env}
+
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:-}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:-}
+
+      SePay__MerchantId: ${SEPAY_MERCHANT_ID:-}
+      SePay__SecretKey: ${SEPAY_SECRET_KEY:-}
+      SePay__IpnSecretKey: ${SEPAY_IPN_SECRET:-}
+      SePay__CheckoutUrl: ${SEPAY_CHECKOUT_URL:-https://pay.sepay.vn/v1/checkout/init}
+      SePay__ReturnUrl: ${SEPAY_RETURN_URL:-}
+      SePay__IpnUrl: ${SEPAY_IPN_URL:-}
+      SePay__FrontendReturnUrl: ${SEPAY_FRONTEND_RETURN_URL:-}
+
+      CloudflareR2__AccountId: ${R2_ACCOUNT_ID:-}
+      CloudflareR2__AccessKeyId: ${R2_ACCESS_KEY_ID:-}
+      CloudflareR2__SecretAccessKey: ${R2_SECRET_ACCESS_KEY:-}
+      CloudflareR2__BucketName: ${R2_BUCKET:-}
+
+volumes:
+  db_data:

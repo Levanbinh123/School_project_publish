@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore SchoolProject.sln
+
+      - name: Build (Release)
+        run: dotnet build SchoolProject.sln --configuration Release --no-restore
+
+      # Hiện chưa có dự án test. Khi thêm (ví dụ SchoolProject.Tests, xUnit) hãy bật bước dưới đây:
+      # - name: Test
+      #   run: dotnet test SchoolProject.sln --configuration Release --no-build --verbosity normal
+
+      - name: Chặn commit bí mật vào appsettings
+        run: |
+          if grep -RInE '"(Key|HashSecret|SecretKey|IpnSecretKey|AccessKeyId|SecretAccessKey|Password|DefaultConnection)"\s*:\s*"[^"<][^"]{5,}"' \
+               --include='appsettings.json' --include='appsettings.Production.json' SchoolProject.Web; then
+            echo "::error::Phát hiện giá trị giống bí mật trong appsettings. Hãy dùng biến môi trường / user-secrets."
+            exit 1
+          fi
