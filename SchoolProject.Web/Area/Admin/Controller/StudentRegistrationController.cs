@@ -72,9 +72,12 @@ namespace SchoolProject.Web.Area.Admin.Controller
                 });
             }
 
+            // Ghi lại exception đầy đủ để kiểm tra trên Render
             _logger.LogError(
                 ex,
-                "Lỗi xảy ra trong StudentRegistrationController.");
+                "Registration API error. Path: {Path}, UserId: {UserId}",
+                HttpContext.Request.Path,
+                User.FindFirstValue(ClaimTypes.NameIdentifier));
 
             return StatusCode(500, new
             {
