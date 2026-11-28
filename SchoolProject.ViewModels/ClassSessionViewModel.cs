@@ -70,8 +70,12 @@ namespace SchoolProject.ViewModels
             MaxStudents = entity.MaxStudents;
             StartDate = entity.StartDate;
             EndDate = entity.EndDate;
+            RegistrationStart=entity.RegistrationStart;
+            RegistrationEnd=entity.RegistrationEnd;
+            EnrolledCount = entity.EnrolledCount;
+            Status = entity.Status;
             PaymentStartDate = entity.PaymentStartDate;
-            PaymentEndDate = entity.PaymentEndDate;
+            PaymentEndDate = entity.PaymentEndDate;\
         }
     }
 }
