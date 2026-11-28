@@ -75,7 +75,7 @@ namespace SchoolProject.ViewModels
             EnrolledCount = entity.EnrolledCount;
             Status = entity.Status;
             PaymentStartDate = entity.PaymentStartDate;
-            PaymentEndDate = entity.PaymentEndDate;\
+            PaymentEndDate = entity.PaymentEndDate;
         }
     }
 }
