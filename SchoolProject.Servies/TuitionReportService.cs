@@ -1,4 +1,5 @@
 ﻿
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -46,7 +47,7 @@ namespace SchoolProject.Servies
                 .ToList();
 
             // Hóa đơn quá hạn:
-            // Chưa thanh toán và đã vượt DueDate
+            // Chưa thanh toán và đã vượt DueDate.
             var overdueFees = activeFees
                 .Where(x =>
                     x.Status != "Paid" &&
@@ -129,7 +130,6 @@ namespace SchoolProject.Servies
             return result;
         }
 
-
         // ============================================================
         // 2. BÁO CÁO HỌC PHÍ THEO HỌC KỲ
         // ============================================================
@@ -137,10 +137,12 @@ namespace SchoolProject.Servies
         public async Task<TuitionSessionReportViewModel> GetTuitionBySession(
             int sessionId)
         {
-            // Kiểm tra Session
+            // Lấy Session và thông tin năm học liên kết.
             var session = await _unitOfWork
                 .GenericRepository<Session>()
-                .GetByIdAsync(x => x.Id == sessionId);
+                .GetByIdAsync(
+                    x => x.Id == sessionId,
+                    include: q => q.Include(x => x.AcademicYearInfo));
 
             if (session == null)
             {
@@ -148,7 +150,7 @@ namespace SchoolProject.Servies
                     "Không tìm thấy học kỳ.");
             }
 
-            // Lấy học phí của Session
+            // Lấy học phí của Session.
             var fees = (await _unitOfWork
                 .GenericRepository<Fee>()
                 .GetAllAsync())
@@ -179,7 +181,11 @@ namespace SchoolProject.Servies
 
                 SessionName = session.Name,
 
-                AcademicYear = session.AcademicYear,
+                // Lấy năm học từ AcademicYearInfo,
+                // không đọc thuộc tính AcademicYear đã bỏ ánh xạ DB.
+                AcademicYear = session.AcademicYearInfo == null
+                    ? string.Empty
+                    : $"{session.AcademicYearInfo.StartDate.Year}-{session.AcademicYearInfo.EndDate.Year}",
 
                 SemesterNumber = session.SemesterNumber,
 

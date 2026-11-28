@@ -785,10 +785,6 @@ namespace SchoolProject.Repositories.Migrations
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
 
-                    b.Property<string>("AcademicYear")
-                        .IsRequired()
-                        .HasColumnType("longtext");
-
                     b.Property<int?>("AcademicYearId")
                         .HasColumnType("int");
 
