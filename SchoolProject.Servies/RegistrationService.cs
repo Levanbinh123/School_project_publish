@@ -399,7 +399,7 @@ namespace SchoolProject.Servies
                         .Include(x => x.Session)
                         .Include(x => x.ClassSession).ThenInclude(x => x!.Class)
                         .Include(x => x.ClassSession).ThenInclude(x => x!.HomeroomTeacher),
-                    filter: x => x.StudentId == studentId && x.SessionId == sessionId);
+                    filter: x => x.StudentId == studentId && x.SessionId == sessionId&&x.Status != EnrollStatus.Dropped&&x.Status!=EnrollStatus.PaymentExpired);
 
             return enrolls.Select(x => new EnrollViewModel(x)).ToList();
         }
