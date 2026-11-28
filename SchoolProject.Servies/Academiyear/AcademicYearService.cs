@@ -451,14 +451,19 @@ namespace SchoolProject.Servies.Academiyear
         // =========================================
 
         private AcademicYearViewModel CreateViewModelWithSignatureUrl(
-            AcademicYearModel academicYear)
+          AcademicYearModel academicYear)
         {
             var vm = new AcademicYearViewModel(academicYear);
 
-            // CloseSignature trong model là object key.
-            // ViewModel trả về URL ký số có thời hạn.
-            vm.CloseSignature = _fileStorage.GetReadUrl(
-                academicYear.CloseSignature);
+            if (string.IsNullOrWhiteSpace(academicYear.CloseSignature))
+            {
+                vm.CloseSignature = null;
+            }
+            else
+            {
+                vm.CloseSignature = _fileStorage.GetReadUrl(
+                    academicYear.CloseSignature);
+            }
 
             return vm;
         }
