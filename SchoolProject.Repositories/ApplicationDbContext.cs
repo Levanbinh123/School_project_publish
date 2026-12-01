@@ -459,14 +459,12 @@ namespace SchoolProject.Repositories
             // =====================================================
 
             builder.Entity<ClassSession>()
-                .HasIndex(x => new
-                {
-                    x.ClassId,
-                    x.SubjectId,
-                    x.SessionId
-                })
-                .IsUnique();
-
+     .HasIndex(x => new
+     {
+         x.ClassId,
+         x.SubjectId,
+         x.SessionId
+     });
             // =====================================================
             // Schedule -> ClassSession
             // =====================================================
