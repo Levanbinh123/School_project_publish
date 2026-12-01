@@ -253,6 +253,32 @@ namespace SchoolProject.Web.Area.Admin.Controller
                 });
             }
         }
+        [Authorize(Roles = "Admin")]
+        [HttpPut("session/{id}/extend-registration")]
+        public async Task<IActionResult> ExtendRegistration(
+    int id,
+    [FromBody] ExtendRegistrationRequest request)
+        {
+            try
+            {
+                await _classService.ExtendRegistration(
+                    id,
+                    request.NewRegistrationEnd
+                );
+
+                return Ok(new
+                {
+                    message = "Gia hạn thời gian đăng ký thành công."
+                });
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+        }
 
         // POST: api/admin/class/session/1/cancel
         [HttpPost("session/{id:int}/cancel")]

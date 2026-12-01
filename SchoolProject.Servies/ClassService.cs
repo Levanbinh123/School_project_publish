@@ -446,7 +446,44 @@ namespace SchoolProject.Servies
                 Name = x.Name
             }).ToList();
         }
+        // =====================================================
+        // GET CLASS SESSIONS BY CLASS ID
+        // =====================================================
+        public async Task<List<ClassSessionViewModel>> GetClassSessions(
+            int classId)
+        {
+            var list = _unitOfWork
+                .GenericRepository<ClassSession>()
+                .GetAll(
+                    filter: x => x.ClassId == classId,
+                    include: query => query
+                        .Include(x => x.Class)
+                        .Include(x => x.Subject)
+                        .Include(x => x.Session)
+                        .Include(x => x.HomeroomTeacher)
+                        .Include(x => x.Enrolls)
+                )
+                .ToList();
 
+            bool changed = false;
+
+            foreach (var entity in list)
+            {
+                if (SyncClassSessionStatus(entity))
+                {
+                    _unitOfWork
+                        .GenericRepository<ClassSession>()
+                        .Update(entity);
+
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                await _unitOfWork.SaveAsync();
+
+            return list.Select(MapClassSession).ToList();
+        }
         // =====================================================
         // 13. CREATE CLASS SESSION
         // =====================================================
@@ -522,13 +559,13 @@ namespace SchoolProject.Servies
                 throw new Exception(
                     "Thời gian đăng ký phải nằm trong thời gian năm học.");
             }
-
             bool exists = _unitOfWork
                 .GenericRepository<ClassSession>()
                 .Exists(x =>
                     x.ClassId == vm.ClassId &&
                     x.SubjectId == vm.SubjectId &&
-                    x.SessionId == vm.SessionId);
+                    x.SessionId == vm.SessionId &&
+                    x.Status != ClassSessionStatus.Cancelled);
 
             if (exists)
                 throw new Exception(
@@ -866,121 +903,196 @@ namespace SchoolProject.Servies
         // =====================================================
         // 18. ADMIN CANCELS CLASS
         // =====================================================
+
+        // =====================================================
+        // 18. ADMIN CANCELS CLASS
+        // =====================================================
         public async Task CancelClassSession(int id)
         {
-            var entity = await GetClassSessionEntity(id);
+            await using var transaction =
+                await _unitOfWork.BeginTransactionAsync();
 
-            if (entity == null)
-                throw new Exception("Không tìm thấy lớp học phần.");
-
-            if (entity.Status == ClassSessionStatus.Completed)
-                throw new Exception(
-                    "Không thể hủy lớp đã hoàn thành.");
-
-            if (entity.Status == ClassSessionStatus.Cancelled)
-                throw new Exception("Lớp đã được hủy.");
-
-            if (entity.Status == ClassSessionStatus.InProgress)
-                throw new Exception(
-                    "Không thể hủy lớp đang diễn ra bằng chức năng này.");
-
-            var fees = GetClassSessionFees(entity);
-
-            foreach (var fee in fees)
+            try
             {
-                if (fee.Status == "Paid" &&
-                    fee.FundsStatus != "Refunded")
-                {
-                    // Chỉ đánh dấu chờ hoàn tiền.
-                    // Chưa được coi là đã hoàn tiền thực tế.
-                    fee.FundsStatus = "RefundPending";
+                // 1. Khóa lớp học phần trước khi đọc dữ liệu
+                await _unitOfWork.LockClassSessionAsync(id);
 
-                    _unitOfWork
-                        .GenericRepository<Fee>()
-                        .Update(fee);
-                }
-                else if (fee.Status != "Paid" &&
-                         fee.Status != "Cancelled")
-                {
-                    // Học phí chưa đóng của lớp bị hủy -> hủy luôn.
-                    // Trước đây trạng thái "Cancelled" chưa từng được gán ở đâu, dù báo cáo học phí và
-                    // IPN đều kiểm tra nó: khoản này vẫn bị tính là nợ và vẫn có thể bị thanh toán nhầm.
-                    fee.Status = "Cancelled";
+                // 2. Lấy lớp học phần có tracking
+                var entity = await _unitOfWork
+                    .GenericRepository<ClassSession>()
+                    .GetByIdAsync(
+                        x => x.Id == id,
+                        include: query => query
+                            .Include(x => x.Enrolls),
+                        disabledTracking: false);
 
-                    _unitOfWork
-                        .GenericRepository<Fee>()
-                        .Update(fee);
+                if (entity == null)
+                    throw new Exception("Không tìm thấy lớp học phần.");
+
+                // 3. Chỉ cho phép hủy trước khi bắt đầu giảng dạy
+                var allowedStatuses = new[]
+                {
+            ClassSessionStatus.Planned,
+            ClassSessionStatus.OpenForRegistration,
+            ClassSessionStatus.Full,
+            ClassSessionStatus.RegistrationClosed,
+            ClassSessionStatus.AwaitingPaymentApproval,
+            ClassSessionStatus.PaymentOpen,
+            ClassSessionStatus.PaymentClosed,
+            ClassSessionStatus.Confirmed
+        };
+
+                if (!allowedStatuses.Contains(entity.Status))
+                {
+                    throw new Exception(
+                        $"Không thể hủy lớp ở trạng thái {entity.Status}.");
                 }
+
+                // 4. Lấy các đăng ký còn hoạt động
+                var activeEnrolls = entity.Enrolls
+                    .Where(x =>
+                        x.Status == EnrollStatus.Registered ||
+                        x.Status == EnrollStatus.Approved)
+                    .ToList();
+
+                var studentIds = activeEnrolls
+                    .Select(x => x.StudentId)
+                    .Distinct()
+                    .ToList();
+
+                // 5. Lấy học phí đúng môn học, học kỳ và sinh viên
+                var feeRepository =
+                    _unitOfWork.GenericRepository<Fee>();
+
+                var fees = await feeRepository
+                    .Query(disabledTracking: false)
+                    .Where(x =>
+                        studentIds.Contains(x.StudentId) &&
+                        x.SubjectId == entity.SubjectId &&
+                        x.SessionId == entity.SessionId)
+                    .OrderBy(x => x.Id)
+                    .ToListAsync();
+
+                // 6. Khóa các Fee theo thứ tự ID
+                foreach (var fee in fees)
+                {
+                    await _unitOfWork.LockFeeAsync(fee.Id);
+                }
+
+                // 7. Xử lý học phí
+                foreach (var fee in fees)
+                {
+                    // Đã hoàn tiền thực tế: giữ nguyên
+                    if (fee.FundsStatus == "Refunded")
+                        continue;
+
+                    bool moneyReceived =
+                        fee.Status == "Paid" ||
+                        fee.FundsStatus == "Held" ||
+                        fee.FundsStatus == "TransferPending" ||
+                        fee.FundsStatus == "Transferred" ||
+                        fee.FundsStatus == "RefundPending";
+
+                    if (moneyReceived)
+                    {
+                        // Đã nhận tiền hoặc đang trong quy trình xử lý tiền
+                        // Chỉ đánh dấu chờ hoàn tiền, không tự đánh dấu Refunded
+                        fee.FundsStatus = "RefundPending";
+                    }
+                    else
+                    {
+                        // Chưa nhận tiền
+                        fee.Status = "Cancelled";
+                        fee.FundsStatus = "NotReceived";
+                    }
+                }
+
+                // 8. Giải phóng đăng ký của sinh viên
+                foreach (var enroll in activeEnrolls)
+                {
+                    enroll.Status = EnrollStatus.Dropped;
+                }
+
+                // 9. Cập nhật lớp học phần
+                entity.EnrolledCount = 0;
+                entity.Status = ClassSessionStatus.Cancelled;
+
+                // 10. Ghi AuditLog
+                int refundPendingCount = fees.Count(
+                    x => x.FundsStatus == "RefundPending");
+
+                _audit.Record(
+                    $"Hủy lớp học phần ID={entity.Id}. " +
+                    $"Số đăng ký được giải phóng: {activeEnrolls.Count}. " +
+                    $"Số học phí chờ hoàn tiền: {refundPendingCount}.");
+
+                // 11. Lưu dữ liệu
+                await _unitOfWork.SaveAsync();
+
+                // 12. Commit transaction
+                await transaction.CommitAsync();
             }
-
-            // Giải phóng đăng ký của sinh viên. Trước đây Enroll vẫn giữ Registered/Approved trỏ vào
-            // lớp đã hủy => sinh viên bị kẹt tín chỉ và không đăng ký được lớp khác của cùng môn.
-            var activeEnrolls = entity.Enrolls?
-                .Where(x =>
-                    x.Status == EnrollStatus.Registered ||
-                    x.Status == EnrollStatus.Approved)
-                .ToList() ?? new List<Enroll>();
-
-            foreach (var enroll in activeEnrolls)
+            catch
             {
-                enroll.Status = EnrollStatus.Dropped;
-
-                _unitOfWork
-                    .GenericRepository<Enroll>()
-                    .Update(enroll);
+                await transaction.RollbackAsync();
+                throw;
             }
-
-            _audit.Record(
-                $"Hủy lớp học phần {entity.Id}: {activeEnrolls.Count} đăng ký được giải phóng, " +
-                $"{fees.Count(f => f.FundsStatus == "RefundPending")} học phí chờ hoàn tiền.");
-
-            entity.EnrolledCount = 0;
-            entity.Status = ClassSessionStatus.Cancelled;
-
-            _unitOfWork
-                .GenericRepository<ClassSession>()
-                .Update(entity);
-
-            _unitOfWork.Save();
         }
-
-        // =====================================================
-        // 19. GET CLASS SESSIONS BY CLASS ID
-        // =====================================================
-        public async Task<List<ClassSessionViewModel>> GetClassSessions(
-            int classId)
+        public async Task ExtendRegistration(int id, DateTime newRegistrationEnd)
         {
-            var list = _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAll(
-                    include: query => query
-                        .Include(x => x.Class)
-                        .Include(x => x.Subject)
-                        .Include(x => x.Session)
-                        .Include(x => x.HomeroomTeacher)
-                        .Include(x => x.Enrolls)
-                )
-                .Where(x => x.ClassId == classId)
-                .ToList();
+            await using var transaction =
+                await _unitOfWork.BeginTransactionAsync();
 
-            bool changed = false;
-
-            foreach (var entity in list)
+            try
             {
-                if (SyncClassSessionStatus(entity))
-                {
-                    _unitOfWork
-                        .GenericRepository<ClassSession>()
-                        .Update(entity);
+                await _unitOfWork.LockClassSessionAsync(id);
 
-                    changed = true;
-                }
+                var entity = await _unitOfWork
+                    .GenericRepository<ClassSession>()
+                    .GetByIdAsync(
+                        x => x.Id == id,
+                        disabledTracking: false
+                    );
+
+                if (entity == null)
+                    throw new Exception("Không tìm thấy lớp học phần.");
+
+                if (entity.Status != ClassSessionStatus.RegistrationClosed)
+                    throw new Exception(
+                        "Chỉ được gia hạn lớp đã đóng đăng ký."
+                    );
+
+                if (entity.EnrolledCount >= entity.MinStudents)
+                    throw new Exception(
+                        "Lớp đã đủ số lượng học sinh tối thiểu, không cần gia hạn."
+                    );
+
+                if (DateTime.Now < entity.RegistrationEnd)
+                    throw new Exception(
+                        "Lớp chưa hết hạn đăng ký."
+                    );
+
+                if (newRegistrationEnd <= entity.RegistrationEnd)
+                    throw new Exception(
+                        "Thời gian gia hạn mới phải lớn hơn thời gian kết thúc đăng ký hiện tại."
+                    );
+
+                if (newRegistrationEnd <= DateTime.Now)
+                    throw new Exception(
+                        "Thời gian gia hạn phải nằm trong tương lai."
+                    );
+
+                entity.RegistrationEnd = newRegistrationEnd;
+                entity.Status = ClassSessionStatus.OpenForRegistration;
+
+                await _unitOfWork.SaveAsync();
+                await transaction.CommitAsync();
             }
-
-            if (changed)
-                _unitOfWork.Save();
-
-            return list.Select(MapClassSession).ToList();
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
         }
 
         // =====================================================

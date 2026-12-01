@@ -61,7 +61,7 @@ namespace SchoolProject.Servies
         }
 
         private async Task UpdateClassSessionStatuses(
-            CancellationToken cancellationToken)
+     CancellationToken cancellationToken)
         {
             using var scope = _scopeFactory.CreateScope();
 
@@ -70,9 +70,6 @@ namespace SchoolProject.Servies
 
             DateTime now = DateTime.Now;
 
-            // Không Include(Enrolls): trước đây mỗi phút nạp TOÀN BỘ đăng ký của mọi lớp đang hoạt
-            // động vào bộ nhớ (kèm theo dõi thay đổi) chỉ để đếm sĩ số. Nay đếm bằng một truy vấn
-            // GROUP BY và chỉ nạp các lớp cần xét.
             var classSessions = await db.ClassSessions
                 .Where(x =>
                     x.Status == ClassSessionStatus.Planned ||
@@ -98,7 +95,11 @@ namespace SchoolProject.Servies
                     x.Status != EnrollStatus.Dropped &&
                     x.Status != EnrollStatus.PaymentExpired)
                 .GroupBy(x => x.ClassSessionId!.Value)
-                .Select(g => new { ClassSessionId = g.Key, Count = g.Count() })
+                .Select(g => new
+                {
+                    ClassSessionId = g.Key,
+                    Count = g.Count()
+                })
                 .ToDictionaryAsync(
                     x => x.ClassSessionId,
                     x => x.Count,
@@ -108,25 +109,25 @@ namespace SchoolProject.Servies
 
             foreach (var entity in classSessions)
             {
-                // 1. Đếm sinh viên chưa bị hủy đăng ký
-                seatCounts.TryGetValue(entity.Id, out var actualCount);
+                seatCounts.TryGetValue(entity.Id, out int actualCount);
 
+                // Cập nhật sĩ số thực tế
                 if (entity.EnrolledCount != actualCount)
                 {
                     entity.EnrolledCount = actualCount;
                     changed = true;
                 }
 
-                // 2. Không xử lý lớp đã hủy hoặc hoàn thành
+                // Không xử lý lớp đã hủy hoặc hoàn thành
                 if (entity.Status == ClassSessionStatus.Cancelled ||
                     entity.Status == ClassSessionStatus.Completed)
                 {
                     continue;
                 }
 
-                // -----------------------------------------
-                // PLANNED -> OPEN / REGISTRATION CLOSED
-                // -----------------------------------------
+                // =========================================
+                // 1. PLANNED -> OPEN / REGISTRATION CLOSED
+                // =========================================
                 if (entity.Status == ClassSessionStatus.Planned)
                 {
                     if (now >= entity.RegistrationEnd)
@@ -145,9 +146,9 @@ namespace SchoolProject.Servies
                     }
                 }
 
-                // -----------------------------------------
-                // OPEN / FULL -> REGISTRATION CLOSED
-                // -----------------------------------------
+                // =========================================
+                // 2. OPEN / FULL -> REGISTRATION CLOSED
+                // =========================================
                 if ((entity.Status == ClassSessionStatus.OpenForRegistration ||
                      entity.Status == ClassSessionStatus.Full) &&
                     now >= entity.RegistrationEnd)
@@ -156,11 +157,17 @@ namespace SchoolProject.Servies
                         ClassSessionStatus.RegistrationClosed;
 
                     changed = true;
+
+                    _logger.LogInformation(
+                        "Registration closed for ClassSession {Id}. Count: {Count}, Minimum: {Min}",
+                        entity.Id,
+                        actualCount,
+                        entity.MinStudents);
                 }
 
-                // -----------------------------------------
-                // OPEN -> FULL
-                // -----------------------------------------
+                // =========================================
+                // 3. OPEN -> FULL
+                // =========================================
                 if (entity.Status == ClassSessionStatus.OpenForRegistration &&
                     actualCount >= entity.MaxStudents)
                 {
@@ -168,9 +175,10 @@ namespace SchoolProject.Servies
                     changed = true;
                 }
 
-                // -----------------------------------------
-                // FULL -> OPEN
-                // -----------------------------------------
+                // =========================================
+                // 4. FULL -> OPEN
+                // Chỉ mở lại nếu vẫn còn thời hạn đăng ký
+                // =========================================
                 if (entity.Status == ClassSessionStatus.Full &&
                     actualCount < entity.MaxStudents &&
                     now < entity.RegistrationEnd)
@@ -181,27 +189,41 @@ namespace SchoolProject.Servies
                     changed = true;
                 }
 
-                // -----------------------------------------
-                // REGISTRATION CLOSED -> AWAITING PAYMENT APPROVAL
-                // -----------------------------------------
+                // =========================================
+                // 5. REGISTRATION CLOSED -> AWAITING PAYMENT
+                // Chỉ chuyển nếu đủ số lượng tối thiểu
+                // =========================================
                 if (entity.Status == ClassSessionStatus.RegistrationClosed &&
-                    now >= entity.RegistrationEnd &&
-                    actualCount >= entity.MinStudents)
+                    now >= entity.RegistrationEnd)
                 {
-                    entity.Status =
-                        ClassSessionStatus.AwaitingPaymentApproval;
+                    if (actualCount >= entity.MinStudents)
+                    {
+                        entity.Status =
+                            ClassSessionStatus.AwaitingPaymentApproval;
 
-                    changed = true;
+                        changed = true;
 
-                    _logger.LogInformation(
-                        "ClassSession {Id} is waiting for Admin payment approval. Count: {Count}",
-                        entity.Id,
-                        actualCount);
+                        _logger.LogInformation(
+                            "ClassSession {Id} has enough students. Waiting for Admin payment approval. Count: {Count}",
+                            entity.Id,
+                            actualCount);
+                    }
+                    else
+                    {
+                        // Không đủ sinh viên:
+                        // Giữ RegistrationClosed để Admin quyết định.
+                        // Không tự động hủy lớp.
+                        _logger.LogInformation(
+                            "ClassSession {Id} does not have enough students. Waiting for Admin decision. Count: {Count}, Minimum: {Min}",
+                            entity.Id,
+                            actualCount,
+                            entity.MinStudents);
+                    }
                 }
 
-                // -----------------------------------------
-                // PAYMENT OPEN -> PAYMENT CLOSED
-                // -----------------------------------------
+                // =========================================
+                // 6. PAYMENT OPEN -> PAYMENT CLOSED
+                // =========================================
                 if (entity.Status == ClassSessionStatus.PaymentOpen &&
                     entity.PaymentEndDate.HasValue &&
                     now >= entity.PaymentEndDate.Value)
@@ -214,9 +236,9 @@ namespace SchoolProject.Servies
                         entity.Id);
                 }
 
-                // -----------------------------------------
-                // CONFIRMED -> IN PROGRESS
-                // -----------------------------------------
+                // =========================================
+                // 7. CONFIRMED -> IN PROGRESS
+                // =========================================
                 if (entity.Status == ClassSessionStatus.Confirmed &&
                     now.Date >= entity.StartDate.Date)
                 {
@@ -224,9 +246,9 @@ namespace SchoolProject.Servies
                     changed = true;
                 }
 
-                // -----------------------------------------
-                // IN PROGRESS -> COMPLETED
-                // -----------------------------------------
+                // =========================================
+                // 8. IN PROGRESS -> COMPLETED
+                // =========================================
                 if (entity.Status == ClassSessionStatus.InProgress &&
                     now.Date > entity.EndDate.Date)
                 {

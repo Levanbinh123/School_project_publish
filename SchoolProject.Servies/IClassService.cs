@@ -8,21 +8,11 @@ namespace SchoolProject.Servies
         // CLASS
         // =========================
 
-        Task AddClass(
-            CreateClassViewModel vm);
-
-        Task UpdateClass(
-            int id,
-            CreateClassViewModel vm);
-
-        Task DeleteClass(
-            int id);
-
-        Task<ClassViewModel?> GetClassById(
-            int id);
-
+        Task AddClass(CreateClassViewModel vm);
+        Task UpdateClass(int id, CreateClassViewModel vm);
+        Task DeleteClass(int id);
+        Task<ClassViewModel?> GetClassById(int id);
         Task<List<ClassViewModel>> GetAllClass();
-
 
         // =========================
         // CLASS SESSION
@@ -34,26 +24,40 @@ namespace SchoolProject.Servies
         Task<List<ClassSessionViewModel>> GetClassSessions(
             int classId);
 
+        Task<List<ClassSessionViewModel>> GetAllClassSessions();
 
         // =========================
-        // ADD STUDENTS TO CLASS SESSION
+        // ADD STUDENTS
         // =========================
 
         Task<int> AddStudentsToClassSession(
             int classSessionId,
             List<int> studentList);
-         Task<List<ClassSessionViewModel>> GetAllClassSessions();
-     
-        Task ConfirmClassSession(int id);
-        Task CancelClassSession(int id);
+
+        // =========================
+        // PAYMENT APPROVAL
+        // =========================
+
         Task<List<ClassSessionViewModel>>
-    GetClassesAwaitingPaymentApproval();
+            GetClassesAwaitingPaymentApproval();
 
         Task ApprovePaymentPeriod(int id);
 
         Task<ClassSessionPaymentSummaryViewModel>
             GetPaymentSummary(int classSessionId);
 
-       
+        // =========================
+        // CONFIRM / CANCEL
+        // =========================
+
+        Task ConfirmClassSession(int id);
+
+        Task CancelClassSession(
+            int id);
+
+        // =========================
+        // EXTEND REGISTRATION
+        // =========================
+        Task ExtendRegistration(int id, DateTime newRegistrationEnd);
     }
 }
