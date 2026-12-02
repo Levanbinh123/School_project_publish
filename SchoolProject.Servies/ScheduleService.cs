@@ -23,9 +23,20 @@ namespace SchoolProject.Servies
         // =========================================
         public async Task<List<ScheduleViewModel>> GetAll()
         {
-            var schedules = await _unitOfWork
+            // Lấy các lớp học phần chưa bị hủy
+            var validClassSessionIds = (await _unitOfWork
+                .GenericRepository<ClassSession>()
+                .GetAllAsync())
+                .Where(x => x.Status != ClassSessionStatus.Cancelled)
+                .Select(x => x.Id)
+                .ToHashSet();
+
+            // Chỉ lấy lịch thuộc lớp học phần hợp lệ
+            var schedules = (await _unitOfWork
                 .GenericRepository<Schedule>()
-                .GetAllAsync();
+                .GetAllAsync())
+                .Where(x => validClassSessionIds.Contains(x.ClassSessionId))
+                .ToList();
 
             var result = new List<ScheduleViewModel>();
 
@@ -47,6 +58,14 @@ namespace SchoolProject.Servies
                 .GetByIdAsync(x => x.Id == id);
 
             if (schedule == null)
+                return null;
+
+            var classSession = await _unitOfWork
+                .GenericRepository<ClassSession>()
+                .GetByIdAsync(x => x.Id == schedule.ClassSessionId);
+
+            if (classSession == null ||
+                classSession.Status == ClassSessionStatus.Cancelled)
             {
                 return null;
             }
