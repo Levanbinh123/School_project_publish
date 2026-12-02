@@ -21,11 +21,12 @@ namespace SchoolProject.Servies
 
             // Lấy các lớp học phần do giáo viên phụ trách.
             var classSessions = _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAll()
-                .Where(x => x.HomeroomTeacherId == teacher.Id)
-                .ToList();
-
+     .GenericRepository<ClassSession>()
+     .GetAll()
+     .Where(x =>
+         x.HomeroomTeacherId == teacher.Id &&
+         x.Status != ClassSessionStatus.Cancelled)
+     .ToList();
             var classSessionIds = classSessions
                 .Select(x => x.Id)
                 .ToHashSet();
@@ -33,13 +34,17 @@ namespace SchoolProject.Servies
             // Lấy các đăng ký học phần đã được duyệt
             // và thuộc lớp học phần của giáo viên.
             var enrolls = _unitOfWork
-                .GenericRepository<Enroll>()
-                .GetAll()
-                .Where(x =>
-                    x.Status == EnrollStatus.Approved &&
-                    x.ClassSessionId.HasValue &&
-                    classSessionIds.Contains(x.ClassSessionId.Value))
-                .ToList();
+       .GenericRepository<Enroll>()
+       .GetAll()
+       .Where(x =>
+           x.ClassSessionId == classSessionId &&
+           x.SubjectId == classSession.SubjectId &&
+           (
+               x.Status == EnrollStatus.Approved ||
+               x.Status == EnrollStatus.Completed ||
+               x.Status == EnrollStatus.Failed
+           ))
+       .ToList();
 
             // Lấy các Enroll đã có bảng điểm.
             var existingEnrollIds = _unitOfWork
