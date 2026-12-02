@@ -437,12 +437,12 @@ namespace SchoolProject.Servies
             }
 
             // 2. Chỉ cho phép tạo/cập nhật TKB khi lớp đã Confirmed
-            //if (classSession.Status != ClassSessionStatus.Confirmed)
-            //{
-            //    throw new Exception(
-            //        "Chỉ được tạo hoặc cập nhật thời khóa biểu " +
-            //        "khi lớp học phần đã được xác nhận.");
-            //}
+            if (classSession.Status != ClassSessionStatus.Confirmed)
+            {
+                throw new Exception(
+                    "Chỉ được tạo hoặc cập nhật thời khóa biểu " +
+                   "khi lớp học phần đã được xác nhận.");
+            }
 
             // 3. Kiểm tra lớp học có tồn tại không
             var classEntity = await _unitOfWork
