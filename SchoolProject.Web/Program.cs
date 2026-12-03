@@ -320,6 +320,7 @@ builder.Services.AddScoped<IMajorSubjectService, MajorSubjectService>();
 builder.Services.AddScoped<IAcademicYearService, AcademicYearService>();
 builder.Services.AddScoped<IStudyPeriodService, StudyPeriodService>();
 builder.Services.AddHostedService<ClassSessionBackgroundService>();
+builder.Services.AddScoped<IGpaService, GpaService>();
 builder.Services.AddScoped<
     IAdminDashboardService,
     AdminDashboardService>();
