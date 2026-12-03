@@ -14,46 +14,44 @@ namespace SchoolProject.Servies
             _unitOfWork = unitOfWork;
         }
 
+        // ============================================================
+        // TEACHER - GET ELIGIBLE ENROLLS
+        // ============================================================
+
         public async Task<List<TeacherEligibleEnrollViewModel>>
             GetEligibleEnrollsForTeacher(string userId)
         {
             var teacher = GetTeacher(userId);
 
-            // Lấy các lớp học phần do giáo viên phụ trách.
+            // Chỉ lấy lớp của giáo viên và không bị hủy.
             var classSessions = _unitOfWork
-     .GenericRepository<ClassSession>()
-     .GetAll()
-     .Where(x =>
-         x.HomeroomTeacherId == teacher.Id &&
-         x.Status != ClassSessionStatus.Cancelled)
-     .ToList();
+                .GenericRepository<ClassSession>()
+                .GetAll()
+                .Where(x =>
+                    x.HomeroomTeacherId == teacher.Id &&
+                    x.Status != ClassSessionStatus.Cancelled)
+                .ToList();
+
             var classSessionIds = classSessions
                 .Select(x => x.Id)
                 .ToHashSet();
 
-            // Lấy các đăng ký học phần đã được duyệt
-            // và thuộc lớp học phần của giáo viên.
+            // Chỉ lấy sinh viên Approved chưa có bảng điểm.
             var enrolls = _unitOfWork
-       .GenericRepository<Enroll>()
-       .GetAll()
-       .Where(x =>
-           x.ClassSessionId == classSessionId &&
-           x.SubjectId == classSession.SubjectId &&
-           (
-               x.Status == EnrollStatus.Approved ||
-               x.Status == EnrollStatus.Completed ||
-               x.Status == EnrollStatus.Failed
-           ))
-       .ToList();
+                .GenericRepository<Enroll>()
+                .GetAll()
+                .Where(x =>
+                    x.ClassSessionId.HasValue &&
+                    classSessionIds.Contains(x.ClassSessionId.Value) &&
+                    x.Status == EnrollStatus.Approved)
+                .ToList();
 
-            // Lấy các Enroll đã có bảng điểm.
             var existingEnrollIds = _unitOfWork
                 .GenericRepository<StudentScore>()
                 .GetAll()
                 .Select(x => x.EnrollId)
                 .ToHashSet();
 
-            // Chỉ trả về sinh viên chưa có bảng điểm.
             return enrolls
                 .Where(x => !existingEnrollIds.Contains(x.Id))
                 .Select(x =>
@@ -71,13 +69,13 @@ namespace SchoolProject.Servies
                 })
                 .ToList();
         }
+
         // ============================================================
         // TEACHER - GET ALL STUDENTS IN A CLASS SESSION
         // ============================================================
 
-        public async Task<List<StudentScoreViewModel>> GetClassSessionStudents(
-            string userId,
-            int classSessionId)
+        public async Task<List<StudentScoreViewModel>>
+            GetClassSessionStudents(string userId, int classSessionId)
         {
             if (classSessionId <= 0)
                 throw new Exception("ClassSessionId không hợp lệ.");
@@ -91,24 +89,36 @@ namespace SchoolProject.Servies
             if (classSession == null)
                 throw new Exception("Không tìm thấy ClassSession.");
 
+            if (classSession.Status == ClassSessionStatus.Cancelled)
+            {
+                throw new Exception(
+                    "Không thể xem danh sách điểm của lớp học phần đã bị hủy.");
+            }
+
             ValidateTeacherPermission(teacher, classSession);
 
-            // Lấy danh sách sinh viên đã được duyệt vào lớp
+            // Bao gồm Approved, Completed và Failed.
+            // Completed/Failed vẫn cần hiển thị điểm đã tổng kết.
             var enrolls = _unitOfWork
                 .GenericRepository<Enroll>()
                 .GetAll()
                 .Where(x =>
                     x.ClassSessionId == classSessionId &&
                     x.SubjectId == classSession.SubjectId &&
-                    x.Status == EnrollStatus.Approved)
+                    (
+                        x.Status == EnrollStatus.Approved ||
+                        x.Status == EnrollStatus.Completed ||
+                        x.Status == EnrollStatus.Failed
+                    ))
                 .ToList();
 
             if (!enrolls.Any())
                 return new List<StudentScoreViewModel>();
 
-            var enrollIds = enrolls.Select(x => x.Id).ToList();
+            var enrollIds = enrolls
+                .Select(x => x.Id)
+                .ToList();
 
-            // Lấy các bảng điểm đã tồn tại
             var scores = _unitOfWork
                 .GenericRepository<StudentScore>()
                 .GetAll()
@@ -137,7 +147,6 @@ namespace SchoolProject.Servies
                 }
                 else
                 {
-                    // Sinh viên chưa có bảng điểm
                     item = new StudentScoreViewModel
                     {
                         Id = 0,
@@ -162,21 +171,14 @@ namespace SchoolProject.Servies
                 .ToList();
         }
 
-
         // ============================================================
-        // 1. TEACHER - GET ALL SCORES
+        // TEACHER - GET ALL SCORES
         // ============================================================
 
         public async Task<List<StudentScoreViewModel>>
             GetTeacherScores(string userId)
         {
-            var teacher = _unitOfWork
-                .GenericRepository<Teacher>()
-                .GetAll()
-                .FirstOrDefault(x => x.KeyId == userId);
-
-            if (teacher == null)
-                throw new Exception("Không tìm thấy Teacher.");
+            var teacher = GetTeacher(userId);
 
             var scores = _unitOfWork
                 .GenericRepository<StudentScore>()
@@ -200,6 +202,7 @@ namespace SchoolProject.Servies
                     .GetById(enroll.ClassSessionId.Value);
 
                 if (classSession == null ||
+                    classSession.Status == ClassSessionStatus.Cancelled ||
                     classSession.HomeroomTeacherId != teacher.Id)
                     continue;
 
@@ -211,20 +214,19 @@ namespace SchoolProject.Servies
 
             return result;
         }
+
         // ============================================================
         // TEACHER - CALCULATE SCORES FOR ENTIRE CLASS SESSION
         // ============================================================
 
-        public async Task<List<StudentScoreViewModel>> CalculateClassScores(
-            string userId,
-            int classSessionId)
+        public async Task<List<StudentScoreViewModel>>
+            CalculateClassScores(string userId, int classSessionId)
         {
             if (classSessionId <= 0)
                 throw new Exception("ClassSessionId không hợp lệ.");
 
             var teacher = GetTeacher(userId);
 
-            // 1. Lấy ClassSession
             var classSession = _unitOfWork
                 .GenericRepository<ClassSession>()
                 .GetById(classSessionId);
@@ -232,13 +234,16 @@ namespace SchoolProject.Servies
             if (classSession == null)
                 throw new Exception("Không tìm thấy ClassSession.");
 
-            // 2. Kiểm tra quyền giáo viên
+            if (classSession.Status == ClassSessionStatus.Cancelled)
+            {
+                throw new Exception(
+                    "Không thể tổng kết điểm cho lớp học phần đã bị hủy.");
+            }
+
             ValidateTeacherPermission(teacher, classSession);
 
-            // 3. Kiểm tra lớp và Session đã kết thúc
             ValidateSessionEnded(classSession);
 
-            // 4. Lấy tất cả sinh viên đã được duyệt trong lớp
             var enrolls = _unitOfWork
                 .GenericRepository<Enroll>()
                 .GetAll()
@@ -255,13 +260,16 @@ namespace SchoolProject.Servies
             var scoreRepository =
                 _unitOfWork.GenericRepository<StudentScore>();
 
-            var existingScores = scoreRepository
-                .GetAll()
-                .Where(x => enrolls.Select(e => e.Id).Contains(x.EnrollId))
+            var enrollIds = enrolls
+                .Select(x => x.Id)
                 .ToList();
 
-            // 5. Tính điểm cho toàn bộ sinh viên trước.
-            // Nếu một sinh viên thiếu dữ liệu, dừng trước khi lưu.
+            var existingScores = scoreRepository
+                .GetAll()
+                .Where(x => enrollIds.Contains(x.EnrollId))
+                .ToList();
+
+            // Tính toàn bộ điểm trước khi lưu.
             var pendingResults = new List<(
                 Enroll Enroll,
                 StudentScore? ExistingScore,
@@ -273,7 +281,8 @@ namespace SchoolProject.Servies
                 var existingScore = existingScores
                     .FirstOrDefault(x => x.EnrollId == enroll.Id);
 
-                if (existingScore != null && existingScore.IsFinalized)
+                if (existingScore != null &&
+                    existingScore.IsFinalized)
                 {
                     throw new Exception(
                         $"Sinh viên có EnrollId {enroll.Id} đã được chốt điểm. " +
@@ -291,34 +300,27 @@ namespace SchoolProject.Servies
                 ));
             }
 
-            // 6. Tất cả sinh viên đã tính thành công.
-            // Bắt đầu tạo/cập nhật bảng điểm và chốt điểm.
-            var result = new List<StudentScoreViewModel>();
-
+            // Tất cả sinh viên đã tính thành công.
             foreach (var item in pendingResults)
             {
                 var enroll = item.Enroll;
                 var calculated = item.Calculated;
-
                 var score = item.ExistingScore;
 
                 if (score == null)
                 {
                     score = new StudentScore
                     {
-                        EnrollId = enroll.Id
+                        EnrollId = enroll.Id,
+                        AttendanceScore = calculated.AttendanceScore,
+                        QuizScore = calculated.AssignmentAverage,
+                        MidtermScore = calculated.MidtermExamScore,
+                        FinalScore = calculated.FinalExamScore,
+                        TotalScore = calculated.TotalScore,
+                        LetterGrade = calculated.LetterGrade,
+                        GPA = calculated.GPA,
+                        IsFinalized = true
                     };
-
-                    score.AttendanceScore = calculated.AttendanceScore;
-                    score.QuizScore = calculated.AssignmentAverage;
-                    score.MidtermScore = calculated.MidtermExamScore;
-                    score.FinalScore = calculated.FinalExamScore;
-
-                    score.TotalScore = calculated.TotalScore;
-                    score.LetterGrade = calculated.LetterGrade;
-                    score.GPA = calculated.GPA;
-
-                    score.IsFinalized = true;
 
                     await scoreRepository.AddAsync(score);
                 }
@@ -328,17 +330,14 @@ namespace SchoolProject.Servies
                     score.QuizScore = calculated.AssignmentAverage;
                     score.MidtermScore = calculated.MidtermExamScore;
                     score.FinalScore = calculated.FinalExamScore;
-
                     score.TotalScore = calculated.TotalScore;
                     score.LetterGrade = calculated.LetterGrade;
                     score.GPA = calculated.GPA;
-
                     score.IsFinalized = true;
 
                     scoreRepository.Update(score);
                 }
 
-                // 7. Cập nhật trạng thái Enroll
                 enroll.Status = calculated.TotalScore >= 4.0
                     ? EnrollStatus.Completed
                     : EnrollStatus.Failed;
@@ -346,22 +345,18 @@ namespace SchoolProject.Servies
                 _unitOfWork
                     .GenericRepository<Enroll>()
                     .Update(enroll);
-
-                result.Add(new StudentScoreViewModel(score)
-                {
-                    SubjectId = classSession.SubjectId
-                });
             }
 
-            // 8. Lưu sau khi xử lý toàn bộ lớp
             _unitOfWork.Save();
 
+            // Sau khi tổng kết, lấy lại cả Completed và Failed.
             return await GetClassSessionStudents(
-                userId, classSessionId);
+                userId,
+                classSessionId);
         }
 
         // ============================================================
-        // 2. TEACHER - ADD SCORE
+        // TEACHER - ADD SCORE
         // ============================================================
 
         public async Task AddScore(
@@ -386,6 +381,10 @@ namespace SchoolProject.Servies
 
             var classSession = GetClassSession(enroll);
 
+            if (classSession.Status == ClassSessionStatus.Cancelled)
+                throw new Exception(
+                    "Không thể nhập điểm cho lớp học phần đã bị hủy.");
+
             ValidateTeacherPermission(teacher, classSession);
             ValidateEnrollSubject(enroll, classSession);
             ValidateSessionEnded(classSession);
@@ -407,36 +406,29 @@ namespace SchoolProject.Servies
             var score = new StudentScore
             {
                 EnrollId = enroll.Id,
-
                 AttendanceScore = calculated.AttendanceScore,
                 QuizScore = calculated.AssignmentAverage,
                 MidtermScore = calculated.MidtermExamScore,
                 FinalScore = calculated.FinalExamScore,
-
                 TotalScore = calculated.TotalScore,
                 LetterGrade = calculated.LetterGrade,
                 GPA = calculated.GPA,
-
-                // Chưa chốt điểm
                 IsFinalized = false
             };
 
             await scoreRepository.AddAsync(score);
 
-            // Chưa cập nhật Enroll thành Completed/Failed.
-            // Chờ giáo viên kiểm tra và chốt điểm.
-
             _unitOfWork.Save();
         }
 
         // ============================================================
-        // 3. TEACHER - UPDATE SCORE
+        // TEACHER - UPDATE SCORE
         // ============================================================
 
         public async Task UpdateScore(
-       string userId,
-       int id,
-       CreateStudentScoreViewModel vm)
+            string userId,
+            int id,
+            CreateStudentScoreViewModel vm)
         {
             if (vm == null || vm.EnrollId <= 0)
                 throw new Exception("Dữ liệu không hợp lệ.");
@@ -451,7 +443,6 @@ namespace SchoolProject.Servies
             if (score == null)
                 throw new Exception("Không tìm thấy StudentScore.");
 
-            // Chỉ cho phép cập nhật bản nháp.
             if (score.IsFinalized)
             {
                 throw new Exception(
@@ -471,15 +462,18 @@ namespace SchoolProject.Servies
 
             if (enroll.Status != EnrollStatus.Approved)
                 throw new Exception(
-                    "Chỉ được chốt điểm cho sinh viên đang ở trạng thái Approved.");
+                    "Chỉ được cập nhật điểm cho sinh viên đang ở trạng thái Approved.");
 
             var classSession = GetClassSession(enroll);
+
+            if (classSession.Status == ClassSessionStatus.Cancelled)
+                throw new Exception(
+                    "Không thể cập nhật điểm của lớp học phần đã bị hủy.");
 
             ValidateTeacherPermission(teacher, classSession);
             ValidateEnrollSubject(enroll, classSession);
             ValidateSessionEnded(classSession);
 
-            // Tính toán lại toàn bộ kết quả.
             var calculated = await CalculateStudentScore(
                 enroll,
                 classSession);
@@ -488,12 +482,9 @@ namespace SchoolProject.Servies
             score.QuizScore = calculated.AssignmentAverage;
             score.MidtermScore = calculated.MidtermExamScore;
             score.FinalScore = calculated.FinalExamScore;
-
             score.TotalScore = calculated.TotalScore;
             score.LetterGrade = calculated.LetterGrade;
             score.GPA = calculated.GPA;
-
-            // Chính thức chốt điểm.
             score.IsFinalized = true;
 
             enroll.Status = calculated.TotalScore >= 4.0
@@ -510,7 +501,7 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 4. STUDENT - GET ALL SCORES
+        // STUDENT - GET ALL SCORES
         // ============================================================
 
         public async Task<List<StudentScoreViewModel>>
@@ -530,15 +521,17 @@ namespace SchoolProject.Servies
                 .Where(x => x.StudentId == student.Id)
                 .ToList();
 
-            var enrollIds = enrolls.Select(x => x.Id).ToList();
+            var enrollIds = enrolls
+                .Select(x => x.Id)
+                .ToList();
 
             var scores = _unitOfWork
-      .GenericRepository<StudentScore>()
-      .GetAll()
-      .Where(x =>
-          enrollIds.Contains(x.EnrollId) &&
-          x.IsFinalized)
-      .ToList();
+                .GenericRepository<StudentScore>()
+                .GetAll()
+                .Where(x =>
+                    enrollIds.Contains(x.EnrollId) &&
+                    x.IsFinalized)
+                .ToList();
 
             var classSessions = _unitOfWork
                 .GenericRepository<ClassSession>()
@@ -572,7 +565,7 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 5. STUDENT - GET SCORE BY SUBJECT
+        // STUDENT - GET SCORE BY SUBJECT
         // ============================================================
 
         public async Task<List<StudentScoreViewModel>>
@@ -597,25 +590,29 @@ namespace SchoolProject.Servies
                     x.ClassSessionId.HasValue)
                 .ToList();
 
-            var enrollIds = enrolls.Select(x => x.Id).ToList();
+            var enrollIds = enrolls
+                .Select(x => x.Id)
+                .ToList();
 
             var scores = _unitOfWork
-      .GenericRepository<StudentScore>()
-      .GetAll()
-      .Where(x =>
-          enrollIds.Contains(x.EnrollId) &&
-          x.IsFinalized)
-      .ToList();
+                .GenericRepository<StudentScore>()
+                .GetAll()
+                .Where(x =>
+                    enrollIds.Contains(x.EnrollId) &&
+                    x.IsFinalized)
+                .ToList();
 
-            return scores.Select(score =>
-                new StudentScoreViewModel(score)
-                {
-                    SubjectId = subjectId
-                }).ToList();
+            return scores
+                .Select(score =>
+                    new StudentScoreViewModel(score)
+                    {
+                        SubjectId = subjectId
+                    })
+                .ToList();
         }
 
         // ============================================================
-        // 6. HELPER METHODS
+        // HELPER METHODS
         // ============================================================
 
         private Teacher GetTeacher(string userId)
@@ -672,15 +669,13 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 7. CALCULATE STUDENT SCORE
+        // CALCULATE STUDENT SCORE
         // ============================================================
 
         private async Task<StudentScoreResult> CalculateStudentScore(
             Enroll enroll,
             ClassSession classSession)
         {
-            // A. GRADE CONFIGURATION
-
             var config = _unitOfWork
                 .GenericRepository<GradeConfiguration>()
                 .GetAll()
@@ -692,8 +687,6 @@ namespace SchoolProject.Servies
                     "ClassSession chưa được cấu hình trọng số điểm.");
 
             ValidateGradeConfiguration(config, classSession);
-
-            // B. ASSIGNMENTS
 
             var assignments = _unitOfWork
                 .GenericRepository<Assignment>()
@@ -762,8 +755,6 @@ namespace SchoolProject.Servies
                     assignmentScores.Average(), 2);
             }
 
-            // C. MIDTERM
-
             double midtermExamScore = 0;
 
             if (config.MidtermWeight > 0)
@@ -774,8 +765,6 @@ namespace SchoolProject.Servies
                     AssignmentType.MidtermExam,
                     "Midterm Exam");
             }
-
-            // D. FINAL
 
             double finalExamScore = 0;
 
@@ -788,8 +777,6 @@ namespace SchoolProject.Servies
                     "Final Exam");
             }
 
-            // E. ATTENDANCE
-
             double attendanceScore = 0;
 
             if (classSession.HasAttendance &&
@@ -799,8 +786,6 @@ namespace SchoolProject.Servies
                     enroll,
                     classSession);
             }
-
-            // F. WEIGHTED TOTAL - SCALE 10
 
             double totalScore =
                 attendanceScore *
@@ -817,8 +802,6 @@ namespace SchoolProject.Servies
 
             totalScore = Math.Round(totalScore, 2);
 
-            // G. CONVERT SCALE 10 TO SCALE 4
-
             var grade = ConvertGrade(totalScore);
 
             return new StudentScoreResult
@@ -827,7 +810,6 @@ namespace SchoolProject.Servies
                 AssignmentAverage = assignmentAverage,
                 MidtermExamScore = midtermExamScore,
                 FinalExamScore = finalExamScore,
-
                 TotalScore = totalScore,
                 LetterGrade = grade.LetterGrade,
                 GPA = grade.GPA
@@ -835,7 +817,7 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 8. GET MIDTERM / FINAL EXAM SCORE
+        // GET MIDTERM / FINAL EXAM SCORE
         // ============================================================
 
         private async Task<double> GetExamScore(
@@ -891,7 +873,7 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 9. CALCULATE ATTENDANCE
+        // CALCULATE ATTENDANCE
         // ============================================================
 
         private async Task<double> CalculateAttendanceScore(
@@ -947,7 +929,7 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 10. VALIDATIONS
+        // VALIDATIONS
         // ============================================================
 
         private void ValidateTeacherPermission(
@@ -1025,7 +1007,7 @@ namespace SchoolProject.Servies
         }
 
         // ============================================================
-        // 11. CONVERT GRADE
+        // CONVERT GRADE
         // ============================================================
 
         private (string LetterGrade, double GPA) ConvertGrade(
