@@ -5,9 +5,11 @@ using SchoolProject.ViewModels;
 
 namespace SchoolProject.Servies
 {
-    // Một dòng điểm đã chốt của sinh viên (dùng nội bộ để tính toán)
-    internal sealed class GpaScoreRow
+    // Một môn đăng ký hợp lệ của sinh viên
+    internal sealed class EligibleEnrollRow
     {
+        public int EnrollId { get; set; }
+
         public int SessionId { get; set; }
         public string SessionName { get; set; } = string.Empty;
         public string AcademicYear { get; set; } = string.Empty;
@@ -17,17 +19,58 @@ namespace SchoolProject.Servies
         public int SubjectId { get; set; }
         public string SubjectName { get; set; } = string.Empty;
         public int Credits { get; set; }
+    }
+
+    // Điểm đã được giáo viên chốt
+    internal sealed class FinalizedScoreRow
+    {
+        public int EnrollId { get; set; }
 
         public double TotalScore { get; set; }
+
         public string LetterGrade { get; set; } = string.Empty;
+
+        public double Gpa { get; set; }
+    }
+
+    // Dòng điểm dùng để tính GPA
+    internal sealed class GpaScoreRow
+    {
+        public int SessionId { get; set; }
+
+        public string SessionName { get; set; } = string.Empty;
+
+        public string AcademicYear { get; set; } = string.Empty;
+
+        public int SemesterNumber { get; set; }
+
+        public DateTime SessionStart { get; set; }
+
+        public int SubjectId { get; set; }
+
+        public string SubjectName { get; set; } = string.Empty;
+
+        public int Credits { get; set; }
+
+        public double TotalScore { get; set; }
+
+        public string LetterGrade { get; set; } = string.Empty;
+
         public double Gpa { get; set; }
     }
 
     public class GpaService : IGpaService
     {
-        // Điểm chữ D (GPA 1.0) trở lên là đạt.
-        // Khớp với ConvertGrade trong StudentScoreService (D = 4.0 điểm hệ 10).
+        // GPA từ 1.0 trở lên được xem là đạt.
         private const double PassGpa = 1.0;
+
+        // Các trạng thái đăng ký được tính vào kết quả học tập.
+        private static readonly EnrollStatus[] EligibleStatuses =
+        {
+            EnrollStatus.Approved,
+            EnrollStatus.Completed,
+            EnrollStatus.Failed
+        };
 
         private readonly IUnitOfWork _unitOfWork;
 
@@ -37,7 +80,7 @@ namespace SchoolProject.Servies
         }
 
         // =====================================================
-        // 1. SINH VIÊN TỰ XEM
+        // 1. SINH VIÊN TỰ XEM KẾT QUẢ
         // =====================================================
 
         public async Task<SemesterResultViewModel> GetMySemesterResult(
@@ -65,6 +108,15 @@ namespace SchoolProject.Servies
             int studentId,
             int sessionId)
         {
+            // Kiểm tra sinh viên
+            var student = await _unitOfWork
+                .GenericRepository<Student>()
+                .GetByIdAsync(x => x.Id == studentId && !x.IsDeleted);
+
+            if (student == null)
+                throw new Exception("Không tìm thấy sinh viên.");
+
+            // Kiểm tra học kỳ
             var session = await _unitOfWork
                 .GenericRepository<Session>()
                 .GetByIdAsync(x => x.Id == sessionId);
@@ -72,25 +124,36 @@ namespace SchoolProject.Servies
             if (session == null)
                 throw new Exception("Không tìm thấy học kỳ.");
 
-            var rows = await LoadRows(studentId, sessionId);
+            // Bước 1: Lấy tất cả môn đăng ký hợp lệ
+            var enrolls = await LoadEligibleEnrolls(studentId, sessionId);
 
-            // Chưa có môn nào được chốt điểm trong kỳ này
-            if (rows.Count == 0)
+            if (enrolls.Count == 0)
             {
                 return new SemesterResultViewModel
                 {
                     SessionId = session.Id,
                     SessionName = session.Name,
                     AcademicYear = session.AcademicYear,
-                    SemesterNumber = session.SemesterNumber
+                    SemesterNumber = session.SemesterNumber,
+
+                    IsCompleted = false,
+                    Message = "Sinh viên không có môn đăng ký hợp lệ trong học kỳ này."
                 };
             }
 
-            return BuildSemester(rows);
+            // Bước 2: Lấy điểm đã chốt của các môn
+            var enrollIds = enrolls
+                .Select(x => x.EnrollId)
+                .ToList();
+
+            var scoreMap = await LoadFinalizedScores(enrollIds);
+
+            // Bước 3: Đối chiếu và xây dựng kết quả
+            return BuildSemester(enrolls, scoreMap);
         }
 
         // =====================================================
-        // 3. BẢNG ĐIỂM TOÀN KHÓA + GPA TÍCH LŨY
+        // 3. BẢNG ĐIỂM TOÀN KHÓA
         // =====================================================
 
         public async Task<TranscriptViewModel> GetTranscript(int studentId)
@@ -102,19 +165,63 @@ namespace SchoolProject.Servies
             if (student == null)
                 throw new Exception("Không tìm thấy sinh viên.");
 
-            var rows = await LoadRows(studentId, null);
+            // Lấy toàn bộ môn đăng ký hợp lệ của sinh viên
+            var enrolls = await LoadEligibleEnrolls(studentId, null);
 
-            var semesters = rows
-                .GroupBy(x => x.SessionId)
-                .OrderBy(g => g.First().SessionStart)
-                .Select(g => BuildSemester(g.ToList()))
+            var transcript = new TranscriptViewModel
+            {
+                StudentId = student.Id,
+                StudentName = $"{student.LastName} {student.FirstName}".Trim()
+            };
+
+            if (enrolls.Count == 0)
+                return transcript;
+
+            // Lấy điểm chốt của toàn bộ môn
+            var enrollIds = enrolls
+                .Select(x => x.EnrollId)
                 .ToList();
 
-            // CHÍNH SÁCH HỌC LẠI: mỗi môn chỉ tính 1 lần trong GPA tích lũy,
-            // lấy lần có điểm CAO NHẤT.
-            // Muốn lấy lần học GẦN NHẤT thì đổi thành:
-            //   g.OrderByDescending(x => x.SessionStart).First()
-            var counted = rows
+            var scoreMap = await LoadFinalizedScores(enrollIds);
+
+            // Lưu những dòng điểm thuộc học kỳ đã hoàn tất
+            var completedSemesterRows = new List<GpaScoreRow>();
+
+            // Nhóm theo học kỳ
+            var semesterGroups = enrolls
+                .GroupBy(x => x.SessionId)
+                .OrderBy(g => g.First().SessionStart);
+
+            foreach (var group in semesterGroups)
+            {
+                var semesterEnrolls = group.ToList();
+
+                var semesterResult = BuildSemester(
+                    semesterEnrolls,
+                    scoreMap);
+
+                transcript.Semesters.Add(semesterResult);
+
+                // Chỉ tính GPA tích lũy từ học kỳ đã chốt đủ điểm
+                if (semesterResult.IsCompleted)
+                {
+                    completedSemesterRows.AddRange(
+                        BuildGpaRows(semesterEnrolls, scoreMap));
+                }
+            }
+
+            // Không có học kỳ nào hoàn tất
+            if (completedSemesterRows.Count == 0)
+            {
+                return transcript;
+            }
+
+            // Chính sách học lại hiện tại:
+            // Mỗi môn chỉ tính một lần, lấy điểm GPA cao nhất.
+            //
+            // Nếu trường quy định lấy lần học gần nhất,
+            // cần thay đổi chính sách này.
+            var countedRows = completedSemesterRows
                 .GroupBy(x => x.SubjectId)
                 .Select(g => g
                     .OrderByDescending(x => x.Gpa)
@@ -122,29 +229,27 @@ namespace SchoolProject.Servies
                     .First())
                 .ToList();
 
-            var cumulative = Calculate(counted);
+            var cumulative = Calculate(countedRows);
 
-            return new TranscriptViewModel
-            {
-                StudentId = student.Id,
-                StudentName = $"{student.LastName} {student.FirstName}".Trim(),
-                Semesters = semesters,
-                CumulativeAverage10 = cumulative.Average10,
-                CumulativeGpa4 = cumulative.Gpa4,
-                CumulativeCredits = cumulative.Credits,
-                CumulativePassedCredits = cumulative.PassedCredits
-            };
+            transcript.CumulativeAverage10 = cumulative.Average10;
+            transcript.CumulativeGpa4 = cumulative.Gpa4;
+            transcript.CumulativeCredits = cumulative.Credits;
+            transcript.CumulativePassedCredits = cumulative.PassedCredits;
+
+            return transcript;
         }
 
         // =====================================================
-        // 4. HÀM DÙNG CHUNG
+        // 4. LẤY SINH VIÊN THEO USER ID
         // =====================================================
 
         private async Task<Student> GetStudentByUser(string userId)
         {
             var student = await _unitOfWork
                 .GenericRepository<Student>()
-                .GetByIdAsync(x => x.KeyId == userId && !x.IsDeleted);
+                .GetByIdAsync(x =>
+                    x.KeyId == userId &&
+                    !x.IsDeleted);
 
             if (student == null)
                 throw new Exception("Không tìm thấy sinh viên.");
@@ -152,44 +257,223 @@ namespace SchoolProject.Servies
             return student;
         }
 
-        // Chỉ lấy điểm ĐÃ CHỐT; bỏ đăng ký đã rút hoặc hết hạn thanh toán.
-        // Môn rớt (Enroll.Status = Failed) vẫn được lấy để tính vào trung bình.
-        private async Task<List<GpaScoreRow>> LoadRows(
+        // =====================================================
+        // 5. LẤY DANH SÁCH MÔN ĐĂNG KÝ HỢP LỆ
+        // =====================================================
+
+        private async Task<List<EligibleEnrollRow>> LoadEligibleEnrolls(
             int studentId,
             int? sessionId)
         {
             return await _unitOfWork
+                .GenericRepository<Enroll>()
+                .Query()
+                .Where(x =>
+                    x.StudentId == studentId &&
+                    EligibleStatuses.Contains(x.Status) &&
+                    (sessionId == null ||
+                     x.SessionId == sessionId))
+                .Select(x => new EligibleEnrollRow
+                {
+                    EnrollId = x.Id,
+
+                    SessionId = x.SessionId,
+                    SessionName = x.Session!.Name,
+                    AcademicYear = x.Session!.AcademicYear,
+                    SemesterNumber = x.Session!.SemesterNumber,
+                    SessionStart = x.Session!.Start,
+
+                    SubjectId = x.SubjectId,
+                    SubjectName = x.Subject!.Name,
+                    Credits = x.Subject!.Credits
+                })
+                .ToListAsync();
+        }
+
+        // =====================================================
+        // 6. LẤY ĐIỂM ĐÃ CHỐT
+        // =====================================================
+
+        private async Task<Dictionary<int, FinalizedScoreRow>>
+            LoadFinalizedScores(List<int> enrollIds)
+        {
+            if (enrollIds.Count == 0)
+                return new Dictionary<int, FinalizedScoreRow>();
+
+            var scores = await _unitOfWork
                 .GenericRepository<StudentScore>()
                 .Query()
                 .Where(x =>
                     x.IsFinalized &&
-                    x.Enroll.StudentId == studentId &&
-                    x.Enroll.Status != EnrollStatus.Dropped &&
-                    x.Enroll.Status != EnrollStatus.PaymentExpired &&
-                    (sessionId == null ||
-                     x.Enroll.SessionId == sessionId))
-                .Select(x => new GpaScoreRow
+                    enrollIds.Contains(x.EnrollId))
+                .Select(x => new FinalizedScoreRow
                 {
-                    SessionId = x.Enroll.SessionId,
-                    SessionName = x.Enroll.Session!.Name,
-                    AcademicYear = x.Enroll.Session!.AcademicYear,
-                    SemesterNumber = x.Enroll.Session!.SemesterNumber,
-                    SessionStart = x.Enroll.Session!.Start,
-
-                    SubjectId = x.Enroll.SubjectId,
-                    SubjectName = x.Enroll.Subject!.Name,
-                    Credits = x.Enroll.Subject!.Credits,
-
+                    EnrollId = x.EnrollId,
                     TotalScore = x.TotalScore,
                     LetterGrade = x.LetterGrade,
                     Gpa = x.GPA
                 })
                 .ToListAsync();
+
+            // Mỗi Enroll chỉ lấy một dòng điểm.
+            // Nếu dữ liệu có nhiều dòng điểm chốt cho cùng Enroll,
+            // cần kiểm tra lại quy tắc lưu điểm của hệ thống.
+            var result = new Dictionary<int, FinalizedScoreRow>();
+
+            foreach (var score in scores)
+            {
+                if (!result.ContainsKey(score.EnrollId))
+                {
+                    result.Add(score.EnrollId, score);
+                }
+            }
+
+            return result;
         }
 
-        // Trung bình có trọng số tín chỉ. Chỉ làm tròn ở kết quả cuối.
-        private static (double Average10, double Gpa4, int Credits, int PassedCredits)
-            Calculate(List<GpaScoreRow> rows)
+        // =====================================================
+        // 7. XÂY DỰNG KẾT QUẢ HỌC KỲ
+        // =====================================================
+
+        private static SemesterResultViewModel BuildSemester(
+            List<EligibleEnrollRow> enrolls,
+            Dictionary<int, FinalizedScoreRow> scoreMap)
+        {
+            var first = enrolls[0];
+
+            // Kiểm tra tất cả môn hợp lệ đã có điểm chốt chưa
+            bool isCompleted = enrolls.All(
+                x => scoreMap.ContainsKey(x.EnrollId));
+
+            // Các môn đã chốt điểm
+            var finalizedRows = BuildGpaRows(enrolls, scoreMap);
+
+            int totalCredits = enrolls.Sum(x => x.Credits);
+
+            int finalizedCredits = finalizedRows.Sum(x => x.Credits);
+
+            var result = new SemesterResultViewModel
+            {
+                SessionId = first.SessionId,
+                SessionName = first.SessionName,
+                AcademicYear = first.AcademicYear,
+                SemesterNumber = first.SemesterNumber,
+
+                TotalCredits = totalCredits,
+                FinalizedCredits = finalizedCredits,
+
+                IsCompleted = isCompleted,
+
+                Subjects = enrolls
+                    .OrderBy(x => x.SubjectName)
+                    .Select(x =>
+                    {
+                        bool hasScore = scoreMap.TryGetValue(
+                            x.EnrollId,
+                            out var score);
+
+                        return new SubjectResultViewModel
+                        {
+                            SubjectId = x.SubjectId,
+                            SubjectName = x.SubjectName,
+                            Credits = x.Credits,
+
+                            TotalScore = hasScore
+                                ? score!.TotalScore
+                                : 0,
+
+                            LetterGrade = hasScore
+                                ? score!.LetterGrade
+                                : "Chưa chốt",
+
+                            Gpa = hasScore
+                                ? score!.Gpa
+                                : 0,
+
+                            IsPassed = hasScore &&
+                                score!.Gpa >= PassGpa,
+
+                            HasFinalizedScore = hasScore
+                        };
+                    })
+                    .ToList()
+            };
+
+            // Chưa chốt đủ điểm: tuyệt đối không tính GPA học kỳ
+            if (!isCompleted)
+            {
+                result.Average10 = 0;
+                result.Gpa4 = 0;
+                result.PassedCredits = 0;
+
+                int remainingSubjects = enrolls.Count(
+                    x => !scoreMap.ContainsKey(x.EnrollId));
+
+                result.Message =
+                    $"Chưa thể tính GPA học kỳ. " +
+                    $"Còn {remainingSubjects} môn chưa chốt điểm.";
+
+                return result;
+            }
+
+            // Đã đủ điểm tất cả môn: bắt đầu tính GPA
+            var calculation = Calculate(finalizedRows);
+
+            result.Average10 = calculation.Average10;
+            result.Gpa4 = calculation.Gpa4;
+            result.PassedCredits = calculation.PassedCredits;
+
+            result.Message = "Đã chốt điểm tất cả môn và tính GPA thành công.";
+
+            return result;
+        }
+
+        // =====================================================
+        // 8. CHUYỂN DANH SÁCH ĐIỂM ĐÃ CHỐT THÀNH DỮ LIỆU TÍNH GPA
+        // =====================================================
+
+        private static List<GpaScoreRow> BuildGpaRows(
+            List<EligibleEnrollRow> enrolls,
+            Dictionary<int, FinalizedScoreRow> scoreMap)
+        {
+            var rows = new List<GpaScoreRow>();
+
+            foreach (var enroll in enrolls)
+            {
+                if (!scoreMap.TryGetValue(enroll.EnrollId, out var score))
+                    continue;
+
+                rows.Add(new GpaScoreRow
+                {
+                    SessionId = enroll.SessionId,
+                    SessionName = enroll.SessionName,
+                    AcademicYear = enroll.AcademicYear,
+                    SemesterNumber = enroll.SemesterNumber,
+                    SessionStart = enroll.SessionStart,
+
+                    SubjectId = enroll.SubjectId,
+                    SubjectName = enroll.SubjectName,
+                    Credits = enroll.Credits,
+
+                    TotalScore = score.TotalScore,
+                    LetterGrade = score.LetterGrade,
+                    Gpa = score.Gpa
+                });
+            }
+
+            return rows;
+        }
+
+        // =====================================================
+        // 9. TÍNH GPA THEO TÍN CHỈ
+        // =====================================================
+
+        private static (
+            double Average10,
+            double Gpa4,
+            int Credits,
+            int PassedCredits
+        ) Calculate(List<GpaScoreRow> rows)
         {
             int credits = rows.Sum(x => x.Credits);
 
@@ -210,42 +494,8 @@ namespace SchoolProject.Servies
                 Math.Round(average10, 2),
                 Math.Round(gpa4, 2),
                 credits,
-                passedCredits);
-        }
-
-        // rows: toàn bộ dòng điểm của MỘT học kỳ (không rỗng)
-        private static SemesterResultViewModel BuildSemester(
-            List<GpaScoreRow> rows)
-        {
-            var first = rows[0];
-            var result = Calculate(rows);
-
-            return new SemesterResultViewModel
-            {
-                SessionId = first.SessionId,
-                SessionName = first.SessionName,
-                AcademicYear = first.AcademicYear,
-                SemesterNumber = first.SemesterNumber,
-
-                Average10 = result.Average10,
-                Gpa4 = result.Gpa4,
-                TotalCredits = result.Credits,
-                PassedCredits = result.PassedCredits,
-
-                Subjects = rows
-                    .OrderBy(x => x.SubjectName)
-                    .Select(x => new SubjectResultViewModel
-                    {
-                        SubjectId = x.SubjectId,
-                        SubjectName = x.SubjectName,
-                        Credits = x.Credits,
-                        TotalScore = x.TotalScore,
-                        LetterGrade = x.LetterGrade,
-                        Gpa = x.Gpa,
-                        IsPassed = x.Gpa >= PassGpa
-                    })
-                    .ToList()
-            };
+                passedCredits
+            );
         }
     }
 }
