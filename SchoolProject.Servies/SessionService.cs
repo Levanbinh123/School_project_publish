@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -376,11 +376,13 @@ namespace SchoolProject.Servies
             // 1. Lấy các lớp học phần thuộc học kỳ
             var classSessions = await _unitOfWork
                 .GenericRepository<ClassSession>()
-                .GetAllAsync();
+                .GetAllAsync(filter: x => x.SessionId == sessionId);
 
-            var sessionClasses = classSessions
-                .Where(x => x.SessionId == sessionId)
-                .ToList();
+            var sessionClasses = classSessions.ToList();
+
+            var classIds = sessionClasses.Select(x => x.Id).ToList();
+            if (await _unitOfWork.GenericRepository<GradeCorrectionRequest>().ExistsAsync(x => classIds.Contains(x.ClassSessionId) && x.Status == "Pending"))
+                throw new InvalidOperationException("Cần xử lý hết yêu cầu điều chỉnh điểm trước khi kết thúc học kỳ.");
 
             // 2. Tất cả lớp phải hoàn thành hoặc bị hủy
             bool hasUncompletedClass = sessionClasses.Any(x =>
@@ -396,11 +398,9 @@ namespace SchoolProject.Servies
             // 3. Lấy đăng ký của học kỳ
             var enrolls = await _unitOfWork
                 .GenericRepository<Enroll>()
-                .GetAllAsync();
+                .GetAllAsync(filter: x => x.SessionId == sessionId);
 
-            var sessionEnrolls = enrolls
-                .Where(x => x.SessionId == sessionId)
-                .ToList();
+            var sessionEnrolls = enrolls.ToList();
 
             // 4. Không cho kết thúc nếu còn đăng ký chưa xử lý
             bool hasUnprocessedEnroll = sessionEnrolls.Any(x =>
@@ -423,7 +423,7 @@ namespace SchoolProject.Servies
 
             var scores = await _unitOfWork
                 .GenericRepository<StudentScore>()
-                .GetAllAsync();
+                .GetAllAsync(filter: x => completedEnrollIds.Contains(x.EnrollId) && x.IsFinalized);
 
             var finalizedEnrollIds = scores
                 .Where(x =>

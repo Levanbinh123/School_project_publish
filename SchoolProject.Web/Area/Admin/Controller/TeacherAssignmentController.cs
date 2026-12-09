@@ -32,7 +32,6 @@ namespace SchoolProject.Web.Area.Admin.Controller
         // PING
         // =====================================================
 
-        [AllowAnonymous]
         [HttpGet("ping")]
         public IActionResult Ping()
         {
@@ -95,12 +94,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "JSON Assignment không hợp lệ."
                 });
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -120,12 +120,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -155,12 +156,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -223,12 +225,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "JSON Assignment không hợp lệ."
                 });
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -251,12 +254,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "Xóa Assignment thành công"
                 });
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -278,12 +282,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -309,12 +314,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "Chấm điểm thành công"
                 });
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -335,12 +341,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -363,12 +370,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -391,12 +399,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -419,12 +428,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -447,12 +457,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
     }

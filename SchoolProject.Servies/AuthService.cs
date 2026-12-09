@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -190,6 +190,8 @@ namespace SchoolProject.Servies
                     user.FullName ?? user.Email ?? string.Empty)
             };
 
+            claims.Add(new Claim("security_stamp", await _userManager.GetSecurityStampAsync(user)));
+
             // Thêm role vào JWT
             foreach (var role in roles)
             {
@@ -256,6 +258,10 @@ namespace SchoolProject.Servies
                     "UserId không hợp lệ.");
             }
 
+            var user = await _userManager.FindByIdAsync(userId);
+            if (user == null) throw new UnauthorizedAccessException();
+            var result = await _userManager.UpdateSecurityStampAsync(user);
+            if (!result.Succeeded) throw new InvalidOperationException("Không thể thu hồi phiên đăng nhập.");
             await _signInManager.SignOutAsync();
         }
 

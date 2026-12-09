@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -18,7 +18,8 @@ namespace SchoolProject.ViewModels
         public int SubjectId { get; set; }
 
         [Required]
-        [Range(1, 4, ErrorMessage = "Năm học phải từ 1 đến 4.")]
+        [Range(1, int.MaxValue)]
         public int YearLevel { get; set; }
+        public bool? IsRequired { get; set; }
     }
 }

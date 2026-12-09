@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -122,7 +122,8 @@ namespace SchoolProject.Servies
                 var existingSession = classSessions.FirstOrDefault(
                     cs => cs.Id == x.ClassSessionId);
 
-                if (existingSession == null)
+                if (existingSession == null || existingSession.Status == ClassSessionStatus.Cancelled ||
+                    !DatesOverlapOnDay(classSession, existingSession, vm.Day))
                 {
                     return false;
                 }
@@ -139,6 +140,8 @@ namespace SchoolProject.Servies
                     "Không thể tạo lịch: lớp học phần, lớp " +
                     "hoặc giáo viên đã có lịch trùng giờ.");
             }
+
+            await EnsureStudentScheduleAvailable(classSession, vm.Day, startTime, endTime, null);
 
             // 5. Tạo Schedule
             // Môn học, lớp và giáo viên lấy từ ClassSession
@@ -173,6 +176,10 @@ namespace SchoolProject.Servies
             {
                 throw new Exception("Không tìm thấy Schedule.");
             }
+
+            await EnsureScheduleEditable(schedule);
+            if (schedule.ClassSessionId != vm.ClassSessionId)
+                throw new Exception("Không được chuyển lịch sang lớp học phần khác.");
 
             // 2. Kiểm tra ClassSession
             var classSession = await ValidateReferences(vm);
@@ -215,7 +222,8 @@ namespace SchoolProject.Servies
                 var existingSession = classSessions.FirstOrDefault(
                     cs => cs.Id == x.ClassSessionId);
 
-                if (existingSession == null)
+                if (existingSession == null || existingSession.Status == ClassSessionStatus.Cancelled ||
+                    !DatesOverlapOnDay(classSession, existingSession, vm.Day))
                 {
                     return false;
                 }
@@ -231,6 +239,8 @@ namespace SchoolProject.Servies
                     "Không thể cập nhật lịch: lớp học phần, lớp " +
                     "hoặc giáo viên đã có lịch trùng giờ.");
             }
+
+            await EnsureStudentScheduleAvailable(classSession, vm.Day, startTime, endTime, id);
 
             // 5. Cập nhật lịch
             schedule.ClassSessionId = classSession.Id;
@@ -258,6 +268,7 @@ namespace SchoolProject.Servies
                 throw new Exception("Không tìm thấy Schedule.");
             }
 
+            await EnsureScheduleEditable(schedule);
             repository.Delete(schedule);
             _unitOfWork.Save();
         }
@@ -267,6 +278,47 @@ namespace SchoolProject.Servies
         // Lấy thông tin môn, lớp và giáo viên
         // thông qua ClassSession
         // =========================================
+        private static bool DatesOverlapOnDay(ClassSession a, ClassSession b, DayOfWeek day)
+        {
+            var start = a.StartDate.Date > b.StartDate.Date ? a.StartDate.Date : b.StartDate.Date;
+            var end = a.EndDate.Date < b.EndDate.Date ? a.EndDate.Date : b.EndDate.Date;
+            return start <= end && (end - start).Days >= ((int)day - (int)start.DayOfWeek + 7) % 7;
+        }
+
+        private async Task EnsureScheduleEditable(Schedule schedule)
+        {
+            var session = await _unitOfWork.GenericRepository<ClassSession>()
+                .GetByIdAsync(x => x.Id == schedule.ClassSessionId);
+            if (session == null || session.Status != ClassSessionStatus.Confirmed)
+                throw new Exception("Chỉ được sửa hoặc xóa lịch của lớp đã xác nhận.");
+            if (_unitOfWork.GenericRepository<Attendance>().Query().Any(x => x.ScheduleId == schedule.Id))
+                throw new Exception("Không được sửa hoặc xóa lịch đã có điểm danh.");
+        }
+
+        private async Task EnsureStudentScheduleAvailable(ClassSession target, DayOfWeek day,
+            TimeSpan start, TimeSpan end, int? excludedId)
+        {
+            var enrolls = _unitOfWork.GenericRepository<Enroll>().Query();
+            var students = enrolls.Where(x => x.ClassSessionId == target.Id &&
+                (x.Status == EnrollStatus.Registered || x.Status == EnrollStatus.Approved))
+                .Select(x => x.StudentId);
+            var otherIds = enrolls.Where(x => x.ClassSessionId.HasValue &&
+                x.ClassSessionId != target.Id && students.Contains(x.StudentId) &&
+                (x.Status == EnrollStatus.Registered || x.Status == EnrollStatus.Approved))
+                .Select(x => x.ClassSessionId.Value).Distinct().ToList();
+            if (otherIds.Count == 0) return;
+            var sessions = _unitOfWork.GenericRepository<ClassSession>().Query()
+                .Where(x => otherIds.Contains(x.Id) && x.Status != ClassSessionStatus.Cancelled)
+                .ToList().ToDictionary(x => x.Id);
+            var schedules = _unitOfWork.GenericRepository<Schedule>().Query()
+                .Where(x => otherIds.Contains(x.ClassSessionId) && x.Day == day &&
+                    x.StartTime < end && x.EndTime > start).ToList();
+            if (schedules.Any(x => x.Id != excludedId && sessions.TryGetValue(x.ClassSessionId, out var other)
+                && DatesOverlapOnDay(target, other, day)))
+                throw new Exception("Lịch học trùng với môn khác của sinh viên đã đăng ký.");
+            await Task.CompletedTask;
+        }
+
         private async Task<ScheduleViewModel> MapToViewModel(
             Schedule schedule)
         {
@@ -494,7 +546,7 @@ namespace SchoolProject.Servies
                     x.StudentId == student.Id &&
                     x.ClassSessionId.HasValue &&
                     (x.Status == EnrollStatus.Approved ||
-                     x.Status == EnrollStatus.Completed))
+                     x.Status == EnrollStatus.Completed || x.Status == EnrollStatus.Failed))
                 .Select(x => x.ClassSessionId!.Value)
                 .Distinct()
                 .ToList();

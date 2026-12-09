@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -252,8 +252,15 @@ namespace SchoolProject.Servies
                 if (entity.Status == ClassSessionStatus.InProgress &&
                     now.Date > entity.EndDate.Date)
                 {
-                    entity.Status = ClassSessionStatus.Completed;
-                    changed = true;
+                    var official = db.Enrolls.Where(x => x.ClassSessionId == entity.Id &&
+                        (x.Status == EnrollStatus.Approved || x.Status == EnrollStatus.Completed || x.Status == EnrollStatus.Failed));
+                    if (await official.AnyAsync(cancellationToken) &&
+                        !await official.AnyAsync(x => x.Status == EnrollStatus.Approved ||
+                            !db.StudentScores.Any(score => score.EnrollId == x.Id && score.IsFinalized), cancellationToken))
+                    {
+                        entity.Status = ClassSessionStatus.Completed;
+                        changed = true;
+                    }
                 }
             }
 

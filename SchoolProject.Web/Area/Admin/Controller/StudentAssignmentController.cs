@@ -42,12 +42,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -77,12 +78,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
 
@@ -108,12 +110,13 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "Nộp bài thành công"
                 });
             }
-            catch (Exception ex)
+            catch (UnauthorizedAccessException)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                return Forbid();
+            }
+            catch (AssignmentValidationException ex)
+            {
+                return BadRequest(new { message = ex.Message });
             }
         }
     }

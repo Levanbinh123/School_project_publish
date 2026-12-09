@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
@@ -69,13 +69,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     checkoutUrl
                 });
             }
-            catch (Exception ex)
+            catch (SePayValidationException ex)
             {
-                return BadRequest(new
-                {
-                    success = false,
-                    message = ex.Message
-                });
+                return BadRequest(new { success = false, message = ex.Message });
             }
         }
 
@@ -99,13 +95,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     "text/html",
                     Encoding.UTF8);
             }
-            catch (Exception ex)
+            catch (SePayValidationException ex)
             {
-                return BadRequest(new
-                {
-                    success = false,
-                    message = ex.Message
-                });
+                return BadRequest(new { success = false, message = ex.Message });
             }
         }
 

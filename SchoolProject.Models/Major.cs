@@ -1,10 +1,11 @@
-﻿namespace SchoolProject.Models
+namespace SchoolProject.Models
 {
     public class Major
     {
         public int Id { get; set; }
         public string Name { get; set; }
         // Tổng số tín chỉ bắt buộc để tốt nghiệp
+        public double? MinimumGraduationGpa { get; set; }
         public int RequiredCredits { get; set; } = 120;
         // Số năm đào tạo của ngành
         public int StudyDurationYears { get; set; } = 4;

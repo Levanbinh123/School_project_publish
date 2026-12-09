@@ -1,4 +1,5 @@
-﻿
+﻿using Microsoft.Extensions.Logging;
+
 using Microsoft.AspNetCore.Http;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
@@ -10,6 +11,7 @@ namespace SchoolProject.Servies
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly IFileStorageService _fileStorage;
+        private readonly ILogger<AssignmentService> _logger;
 
         private const long MaxFileSize = 10 * 1024 * 1024;
 
@@ -20,10 +22,11 @@ namespace SchoolProject.Servies
 
         public AssignmentService(
             IUnitOfWork unitOfWork,
-            IFileStorageService fileStorage)
+            IFileStorageService fileStorage, ILogger<AssignmentService> logger)
         {
             _unitOfWork = unitOfWork;
             _fileStorage = fileStorage;
+            _logger = logger;
         }
 
         // =====================================================
@@ -182,7 +185,7 @@ namespace SchoolProject.Servies
                 .GetByIdAsync(x => x.Id == classSessionId);
 
             if (classSession == null)
-                throw new Exception("Không tìm thấy ClassSession.");
+                throw new AssignmentValidationException("Không tìm thấy ClassSession.");
 
             if (classSession.HomeroomTeacherId != teacher.Id)
                 throw new UnauthorizedAccessException(
@@ -320,7 +323,7 @@ namespace SchoolProject.Servies
             catch
             {
                 if (uploadedKey != null)
-                    await _fileStorage.DeleteAsync(uploadedKey);
+                    await TryDeleteFileAsync(uploadedKey);
 
                 throw;
             }
@@ -391,6 +394,9 @@ namespace SchoolProject.Servies
 
             await EnsureClassSessionNotFinalized(assignment.ClassSessionId);
 
+            if (assignment.Type != vm.Type && (await _unitOfWork.GenericRepository<Submission>().GetAllAsync(filter: x => x.AssignmentId == id)).Any())
+                throw new AssignmentValidationException("Cannot change assignment type after submissions exist.");
+
             if (assignment.ClassSessionId != classSession.Id)
             {
                 await EnsureClassSessionNotFinalized(classSession.Id);
@@ -401,7 +407,7 @@ namespace SchoolProject.Servies
 
                 if (submissions.Any(x => x.AssignmentId == id))
                 {
-                    throw new Exception(
+                    throw new AssignmentValidationException(
                         "Không thể chuyển ClassSession khi Assignment đã có bài nộp.");
                 }
             }
@@ -438,7 +444,7 @@ namespace SchoolProject.Servies
             catch
             {
                 if (newAttachmentKey != null)
-                    await _fileStorage.DeleteAsync(newAttachmentKey);
+                    await TryDeleteFileAsync(newAttachmentKey);
 
                 throw;
             }
@@ -447,7 +453,7 @@ namespace SchoolProject.Servies
             if (newAttachmentKey != null &&
                 !string.IsNullOrWhiteSpace(oldAttachmentKey))
             {
-                await _fileStorage.DeleteAsync(oldAttachmentKey);
+                await TryDeleteFileAsync(oldAttachmentKey);
             }
         }
 
@@ -468,7 +474,7 @@ namespace SchoolProject.Servies
 
             if (submissions.Any(x => x.AssignmentId == id))
             {
-                throw new Exception(
+                throw new AssignmentValidationException(
                     "Không thể xóa Assignment đã có bài nộp.");
             }
 
@@ -481,7 +487,7 @@ namespace SchoolProject.Servies
             _unitOfWork.Save();
 
             if (!string.IsNullOrWhiteSpace(attachmentKey))
-                await _fileStorage.DeleteAsync(attachmentKey);
+                await TryDeleteFileAsync(attachmentKey);
         }
 
         // =====================================================
@@ -625,14 +631,16 @@ namespace SchoolProject.Servies
             var student = await GetStudentByUserId(userId);
 
             if (request == null)
-                throw new Exception("Request không được để trống.");
+                throw new AssignmentValidationException("Request không được để trống.");
 
             var assignment = await _unitOfWork
                 .GenericRepository<Assignment>()
                 .GetByIdAsync(x => x.Id == assignmentId);
 
             if (assignment == null)
-                throw new Exception("Không tìm thấy Assignment.");
+                throw new AssignmentValidationException("Không tìm thấy Assignment.");
+
+            await EnsureClassSessionNotFinalized(assignment.ClassSessionId);
 
             var enrolls = await _unitOfWork
                 .GenericRepository<Enroll>()
@@ -650,7 +658,7 @@ namespace SchoolProject.Servies
             }
 
             if (DateTime.Now > assignment.DueDate)
-                throw new Exception("Đã quá hạn nộp bài.");
+                throw new AssignmentValidationException("Đã quá hạn nộp bài.");
 
             var submissionRepository =
                 _unitOfWork.GenericRepository<Submission>();
@@ -659,13 +667,13 @@ namespace SchoolProject.Servies
                 x.AssignmentId == assignmentId &&
                 x.StudentId == student.Id))
             {
-                throw new Exception("Bạn đã nộp bài Assignment này.");
+                throw new AssignmentValidationException("Bạn đã nộp bài Assignment này.");
             }
 
             var file = request.File;
 
             if (file == null || file.Length == 0)
-                throw new Exception("Vui lòng chọn file.");
+                throw new AssignmentValidationException("Vui lòng chọn file.");
 
             ValidateFile(file);
 
@@ -693,7 +701,7 @@ namespace SchoolProject.Servies
             catch
             {
                 if (uploadedKey != null)
-                    await _fileStorage.DeleteAsync(uploadedKey);
+                    await TryDeleteFileAsync(uploadedKey);
 
                 throw;
             }
@@ -733,17 +741,17 @@ namespace SchoolProject.Servies
             GradeSubmissionRequest request)
         {
             if (request == null)
-                throw new Exception("Request không được để trống.");
+                throw new AssignmentValidationException("Request không được để trống.");
 
-            if (request.Score < 0 || request.Score > 10)
-                throw new Exception("Điểm phải từ 0 đến 10.");
+            if (!double.IsFinite(request.Score) || request.Score < 0 || request.Score > 10)
+                throw new AssignmentValidationException("Điểm phải từ 0 đến 10.");
 
             var submission = await _unitOfWork
                 .GenericRepository<Submission>()
                 .GetByIdAsync(x => x.Id == submissionId);
 
             if (submission == null)
-                throw new Exception("Không tìm thấy bài nộp.");
+                throw new AssignmentValidationException("Không tìm thấy bài nộp.");
 
             var assignment = await GetTeacherAssignment(
                 userId,
@@ -765,25 +773,45 @@ namespace SchoolProject.Servies
         // PRIVATE - VALIDATE FILE
         // =====================================================
 
+        private async Task TryDeleteFileAsync(string key)
+        {
+            try { await _fileStorage.DeleteAsync(key); }
+            catch (Exception ex) { _logger.LogWarning(ex, "File cleanup failed: {Key}", key); }
+        }
+
         private static void ValidateFile(IFormFile file)
         {
             if (file == null || file.Length == 0)
-                throw new Exception("File không hợp lệ.");
+                throw new AssignmentValidationException("File không hợp lệ.");
 
             var extension = Path.GetExtension(file.FileName)
                 .ToLowerInvariant();
 
             if (!AllowedExtensions.Contains(extension))
             {
-                throw new Exception(
+                throw new AssignmentValidationException(
                     "Chỉ cho phép file Word, PDF hoặc hình ảnh.");
             }
 
             if (file.Length > MaxFileSize)
             {
-                throw new Exception(
+                throw new AssignmentValidationException(
                     "File không được vượt quá 10MB.");
             }
+            using var stream = file.OpenReadStream();
+            using var reader = new BinaryReader(stream);
+            var header = reader.ReadBytes(8);
+            bool valid = extension switch
+            {
+                ".pdf" => header.Take(5).SequenceEqual(new byte[] { 37, 80, 68, 70, 45 }),
+                ".png" => header.SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
+                ".jpg" or ".jpeg" => header.Take(3).SequenceEqual(new byte[] { 255, 216, 255 }),
+                ".doc" => header.SequenceEqual(new byte[] { 208, 207, 17, 224, 161, 177, 26, 225 }),
+                ".docx" => header.Take(4).SequenceEqual(new byte[] { 80, 75, 3, 4 }),
+                _ => false
+            };
+            if (!valid) throw new AssignmentValidationException("Nội dung file không khớp định dạng.");
+
         }
 
         // =====================================================
@@ -793,45 +821,20 @@ namespace SchoolProject.Servies
         private async Task EnsureClassSessionNotFinalized(
             int classSessionId)
         {
-            var enrolls = await _unitOfWork
-                .GenericRepository<Enroll>()
-                .GetAllAsync();
-
-            var eligibleEnrolls = enrolls
-                .Where(x =>
-                    x.ClassSessionId == classSessionId &&
-                    (x.Status == EnrollStatus.Approved ||
-                     x.Status == EnrollStatus.Completed ||
-                     x.Status == EnrollStatus.Failed))
-                .ToList();
-
-            if (!eligibleEnrolls.Any())
-                return;
-
-            var enrollIds = eligibleEnrolls
-                .Select(x => x.Id)
-                .ToHashSet();
-
-            var scores = await _unitOfWork
-                .GenericRepository<StudentScore>()
-                .GetAllAsync();
-
-            var finalizedEnrollIds = scores
-                .Where(x =>
-                    enrollIds.Contains(x.EnrollId) &&
-                    x.IsFinalized)
-                .Select(x => x.EnrollId)
-                .ToHashSet();
-
-            bool allFinalized = eligibleEnrolls.All(
-                x => finalizedEnrollIds.Contains(x.Id));
-
-            if (allFinalized)
-            {
-                throw new InvalidOperationException(
-                    "Tất cả sinh viên trong lớp đã được tổng kết điểm. " +
-                    "Không thể thay đổi Assignment hoặc chấm bài.");
-            }
+            var cls = await _unitOfWork.GenericRepository<ClassSession>()
+                .GetByIdAsync(x => x.Id == classSessionId);
+            if (cls == null || cls.Status == ClassSessionStatus.Completed || cls.Status == ClassSessionStatus.Cancelled)
+                throw new AssignmentValidationException("Lớp học phần đã khóa.");
+            var session = await _unitOfWork.GenericRepository<Session>()
+                .GetByIdAsync(x => x.Id == cls.SessionId);
+            if (session == null || session.Status == SessionStatus.Completed)
+                throw new AssignmentValidationException("Học kỳ đã khóa.");
+            var enrolls = await _unitOfWork.GenericRepository<Enroll>()
+                .GetAllAsync(filter: x => x.ClassSessionId == classSessionId);
+            var ids = enrolls.Select(x => x.Id).ToList();
+            if (ids.Count > 0 && (await _unitOfWork.GenericRepository<StudentScore>()
+                .GetAllAsync(filter: x => ids.Contains(x.EnrollId) && x.IsFinalized)).Any())
+                throw new AssignmentValidationException("Lớp đã có điểm chốt; không thể thay đổi bài tập hoặc điểm thành phần.");
         }
 
         // =====================================================
@@ -887,7 +890,7 @@ namespace SchoolProject.Servies
                 .GetByIdAsync(x => x.Id == assignmentId);
 
             if (assignment == null)
-                throw new Exception("Không tìm thấy Assignment.");
+                throw new AssignmentValidationException("Không tìm thấy Assignment.");
 
             var classSession = await _unitOfWork
                 .GenericRepository<ClassSession>()
@@ -912,14 +915,14 @@ namespace SchoolProject.Servies
             CreateAssignmentViewModel vm)
         {
             if (vm == null)
-                throw new Exception("Dữ liệu không được để trống.");
+                throw new AssignmentValidationException("Dữ liệu không được để trống.");
 
             if (string.IsNullOrWhiteSpace(vm.Title))
-                throw new Exception("Title không được để trống.");
+                throw new AssignmentValidationException("Title không được để trống.");
 
             if (vm.DueDate <= DateTime.Now)
             {
-                throw new Exception(
+                throw new AssignmentValidationException(
                     "Hạn nộp phải lớn hơn thời điểm hiện tại.");
             }
 
@@ -930,7 +933,7 @@ namespace SchoolProject.Servies
                 .GetByIdAsync(x => x.Id == vm.ClassSessionId);
 
             if (classSession == null)
-                throw new Exception("Không tìm thấy ClassSession.");
+                throw new AssignmentValidationException("Không tìm thấy ClassSession.");
 
             if (classSession.HomeroomTeacherId != teacher.Id)
             {

@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using System.Reflection.Emit;
@@ -32,6 +32,8 @@ namespace SchoolProject.Repositories
         //  public DbSet<GradeSubject> GradeSubjects { get; set; }
         public DbSet<Attendance> Attendances { get; set; }
         public DbSet<StudentScore> StudentScores { get; set; }
+        public DbSet<GraduationRecord> GraduationRecords { get; set; }
+        public DbSet<GradeCorrectionRequest> GradeCorrectionRequests { get; set; }
         public DbSet<Assignment> Assignments { get; set; }
         public DbSet<Submission> Submissions { get; set; }
         public DbSet<Fee> Fees { get; set; }
@@ -50,6 +52,21 @@ namespace SchoolProject.Repositories
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<Student>().HasOne<Curriculum>().WithMany().HasForeignKey(x => x.CurriculumId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<Curriculum>().ToTable("Curricula");
+            builder.Entity<Curriculum>().HasIndex(x => new { x.MajorId, x.Version }).IsUnique();
+            builder.Entity<Curriculum>().HasOne<Major>().WithMany().HasForeignKey(x => x.MajorId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<CurriculumSubject>().ToTable("CurriculumSubjects");
+            builder.Entity<CurriculumSubject>().HasKey(x => new { x.CurriculumId, x.SubjectId });
+            builder.Entity<Curriculum>().HasMany(x => x.Subjects).WithOne().HasForeignKey(x => x.CurriculumId);
+            builder.Entity<CurriculumSubject>().HasOne<Subject>().WithMany().HasForeignKey(x => x.SubjectId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<SubjectPrerequisite>().ToTable("SubjectPrerequisites");
+            builder.Entity<SubjectPrerequisite>().HasKey(x => new { x.SubjectId, x.RequiredSubjectId });
+            builder.Entity<SubjectPrerequisite>().HasOne<Subject>().WithMany().HasForeignKey(x => x.SubjectId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<SubjectPrerequisite>().HasOne<Subject>().WithMany().HasForeignKey(x => x.RequiredSubjectId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<GraduationRecord>().HasIndex(x => x.StudentId).IsUnique();
+            builder.Entity<GradeCorrectionRequest>().HasIndex(x => new { x.ClassSessionId, x.Status });
+            builder.Entity<GradeCorrectionRequest>().HasIndex(x => new { x.StudentScoreId, x.Status });
             builder.Entity<AcademicYear>()
     .Property(x => x.CloseSignature)
     .HasColumnType("longtext");
@@ -197,6 +214,8 @@ namespace SchoolProject.Repositories
             // VnPayPayment -> Fee
             // =====================================================
 
+            builder.Entity<VnPayPayment>().Property(x => x.RefundTransactionNo).HasMaxLength(100);
+            builder.Entity<VnPayPayment>().HasIndex(x => x.RefundTransactionNo).IsUnique();
             builder.Entity<VnPayPayment>()
                 .HasOne(x => x.Fee)
                 .WithMany(x => x.VnPayPayments)
@@ -558,6 +577,8 @@ namespace SchoolProject.Repositories
                 entity.ToTable("sepaypayment");
 
                 entity.HasKey(x => x.Id);
+                entity.Property(x => x.RefundTransactionNo).HasMaxLength(100);
+                entity.HasIndex(x => x.RefundTransactionNo).IsUnique();
 
                 entity.HasIndex(x => x.OrderInvoiceNumber)
                     .IsUnique();

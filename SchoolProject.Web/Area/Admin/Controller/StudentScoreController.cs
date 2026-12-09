@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SchoolProject.Servies;
 using System.Security.Claims;
@@ -37,13 +37,10 @@ public class StudentScoreController : ControllerBase
         {
             return Unauthorized();
         }
-        catch (Exception ex)
-        {
-            return BadRequest(new
+        catch (Exception)
             {
-                message = ex.Message
-            });
-        }
+                throw;
+            }
     }
 
     [HttpGet("subject/{subjectId:int}")]
@@ -67,12 +64,9 @@ public class StudentScoreController : ControllerBase
         {
             return Unauthorized();
         }
-        catch (Exception ex)
-        {
-            return BadRequest(new
+        catch (Exception)
             {
-                message = ex.Message
-            });
-        }
+                throw;
+            }
     }
 }

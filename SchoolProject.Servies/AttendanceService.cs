@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -94,6 +94,15 @@ namespace SchoolProject.Servies
                 throw new Exception(
                     "Sinh viên không thuộc lớp học của Schedule này.");
 
+            var classSession = _unitOfWork.GenericRepository<ClassSession>().GetById(schedule.ClassSessionId);
+            if (classSession == null || classSession.Status != ClassSessionStatus.InProgress)
+                throw new InvalidOperationException("Attendance can only be edited for an in-progress class.");
+            var session = _unitOfWork.GenericRepository<Session>().GetById(classSession.SessionId);
+            if (session == null || session.Status != SessionStatus.Active)
+                throw new InvalidOperationException("Học kỳ không còn cho phép điểm danh.");
+            if (_unitOfWork.GenericRepository<StudentScore>().GetAll(filter: x => x.EnrollId == enrollId && x.IsFinalized).Any())
+                throw new InvalidOperationException("Finalized attendance cannot be edited.");
+
             // Chỉ điểm danh sinh viên đã được duyệt đăng ký.
             if (enroll.Status != EnrollStatus.Approved)
                 throw new Exception(
@@ -118,6 +127,11 @@ namespace SchoolProject.Servies
         {
             if (date == default)
                 throw new Exception("Ngày điểm danh không hợp lệ.");
+
+            var classSession = _unitOfWork.GenericRepository<ClassSession>().GetById(schedule.ClassSessionId)
+                ?? throw new InvalidOperationException("Class session not found.");
+            if (date.Date < classSession.StartDate.Date || date.Date > classSession.EndDate.Date || date.Date > DateTime.Now.Date)
+                throw new InvalidOperationException("Attendance date is outside the allowed teaching period.");
 
             if (date.DayOfWeek != schedule.Day)
             {

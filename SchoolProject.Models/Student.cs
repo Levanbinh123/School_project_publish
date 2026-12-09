@@ -1,4 +1,4 @@
-﻿
+
 using System.ComponentModel.DataAnnotations;
 
 namespace SchoolProject.Models
@@ -25,6 +25,7 @@ namespace SchoolProject.Models
         public string KeyId { get; set; } = string.Empty;
 
         public int MajorId { get; set; }
+        public int? CurriculumId { get; set; }
 
         public Major Major { get; set; } = null!;
 

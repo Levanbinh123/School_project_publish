@@ -13,6 +13,8 @@ services:
       ConnectionStrings__DefaultConnection: "${DEFAULT_CONNECTION:?Hãy đặt DEFAULT_CONNECTION trong .env}"
 
       # JWT
+      Jwt__Issuer: "${JWT_ISSUER:-SchoolProject}"
+      Jwt__Audience: "${JWT_AUDIENCE:-SchoolProjectClient}"
       Jwt__Key: "${JWT_KEY:?Hãy đặt JWT_KEY trong .env}"
 
       # CORS cho Flutter chạy local

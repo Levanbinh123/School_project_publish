@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SchoolProject.Servies;
@@ -36,12 +36,9 @@ namespace SchoolProject.Web.Area.Student.Controllers
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
     }

@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -14,10 +14,54 @@ namespace SchoolProject.Servies
             _unitOfWork = unitOfWork;
         }
 
+        private async Task<Dictionary<int, int>?> CurriculumYears(Student student)
+        {
+            if (student.CurriculumId is not int id) return null;
+            var curriculum = await _unitOfWork.GenericRepository<Curriculum>().Query()
+                .Include(x => x.Subjects).SingleOrDefaultAsync(x => x.Id == id && x.MajorId == student.MajorId && x.IsPublished);
+            if (curriculum == null) throw new InvalidOperationException("Invalid student curriculum.");
+            return curriculum.Subjects.ToDictionary(x => x.SubjectId, x => x.YearLevel);
+        }
+        private async Task<HashSet<int>> PassedSubjects(int studentId)
+        {
+            var ids = await _unitOfWork.GenericRepository<Enroll>().Query()
+                .Where(x => x.StudentId == studentId && x.Status == EnrollStatus.Completed &&
+                    x.StudentScores.Any(score => score.IsFinalized && score.GPA >= 1.0))
+                .Select(x => x.SubjectId).Distinct().ToListAsync();
+            return ids.ToHashSet();
+        }
+
         private static bool HoldsSeat(Enroll enroll)
         {
             return enroll.Status != EnrollStatus.Dropped &&
                    enroll.Status != EnrollStatus.PaymentExpired;
+        }
+
+        // Weekly schedules conflict only if at least one shared weekday occurs
+        // within the intersection of both class date ranges.
+        private static bool HasScheduleConflict(Schedule candidate, Schedule existing)
+        {
+            if (candidate.Day != existing.Day ||
+                candidate.StartTime >= existing.EndTime ||
+                existing.StartTime >= candidate.EndTime)
+                return false;
+
+            var start = candidate.ClassSession.StartDate.Date > existing.ClassSession.StartDate.Date
+                ? candidate.ClassSession.StartDate.Date : existing.ClassSession.StartDate.Date;
+            var end = candidate.ClassSession.EndDate.Date < existing.ClassSession.EndDate.Date
+                ? candidate.ClassSession.EndDate.Date : existing.ClassSession.EndDate.Date;
+            if (start > end) return false;
+            int offset = ((int)candidate.Day - (int)start.DayOfWeek + 7) % 7;
+            return (end - start).Days >= offset;
+        }
+
+        private async Task<List<Schedule>> GetSchedulesAsync(List<int> classIds)
+        {
+            if (classIds.Count == 0) return new List<Schedule>();
+            return await _unitOfWork.GenericRepository<Schedule>().Query()
+                .Where(x => classIds.Contains(x.ClassSessionId) &&
+                    x.ClassSession.Status != ClassSessionStatus.Cancelled)
+                .Include(x => x.ClassSession).ToListAsync();
         }
 
         // Student.Status của dữ liệu cũ có thể là 0 (cột được thêm sau, mặc định 0) nên chỉ chặn
@@ -51,6 +95,10 @@ namespace SchoolProject.Servies
             if (session == null)
                 throw new Exception("Không tìm thấy Session.");
 
+            if (IsBlockedFromRegistration(student) || session.Status != SessionStatus.Active || session.IsAcademicYearClosed)
+                return new List<ClassSessionViewModel>();
+
+            var curriculumYears = await CurriculumYears(student);
             DateTime now = DateTime.Now;
 
             var enrolls = _unitOfWork.GenericRepository<Enroll>()
@@ -97,6 +145,15 @@ namespace SchoolProject.Servies
                 .Select(g => new { ClassSessionId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.ClassSessionId, x => x.Count);
 
+            var heldClassIds = enrolls.Where(HoldsSeat)
+                .Where(x => x.ClassSessionId.HasValue)
+                .Select(x => x.ClassSessionId!.Value).Distinct().ToList();
+            var heldSchedules = await GetSchedulesAsync(heldClassIds);
+            var candidateSchedules = (await GetSchedulesAsync(classSessionIds))
+                .ToLookup(x => x.ClassSessionId);
+
+            var passed = await PassedSubjects(studentId);
+            var prerequisites = (await _unitOfWork.GenericRepository<SubjectPrerequisite>().Query().ToListAsync()).ToLookup(x => x.SubjectId, x => x.RequiredSubjectId);
             var result = new List<ClassSessionViewModel>();
 
             foreach (var classSession in classSessions)
@@ -119,10 +176,17 @@ namespace SchoolProject.Servies
                 var majorSubject = classSession.Subject.MajorSubjects
                     .FirstOrDefault(x => x.MajorId == student.MajorId);
 
-                if (majorSubject == null || majorSubject.YearLevel > student.YearLevel)
+                if (curriculumYears != null ? (!curriculumYears.TryGetValue(classSession.SubjectId, out var year) || year > student.YearLevel) : (majorSubject == null || majorSubject.YearLevel > student.YearLevel))
+                    continue;
+
+                if (prerequisites[classSession.SubjectId].Any(id => !passed.Contains(id)))
                     continue;
 
                 if (unavailableSubjectIds.Contains(classSession.SubjectId))
+                    continue;
+
+                if (candidateSchedules[classSession.Id].Any(candidate =>
+                    heldSchedules.Any(existing => HasScheduleConflict(candidate, existing))))
                     continue;
 
                 //bool isOpenInSession = _unitOfWork
@@ -216,14 +280,27 @@ namespace SchoolProject.Servies
 
             var subject = classSession.Subject;
             var session = classSession.Session;
+            var required = await _unitOfWork.GenericRepository<SubjectPrerequisite>().Query()
+                .Where(x => x.SubjectId == subject.Id).Select(x => x.RequiredSubjectId).ToListAsync();
+            if (required.Count > 0)
+            {
+                var passed = await PassedSubjects(studentId);
+                if (required.Any(id => !passed.Contains(id)))
+                    throw new Exception("Sinh viên chưa hoàn thành môn học tiên quyết.");
+            }
+
+            if (session.Status != SessionStatus.Active || session.IsAcademicYearClosed)
+                throw new Exception("Học kỳ không còn mở đăng ký.");
 
             var majorSubject = subject.MajorSubjects
                 .FirstOrDefault(x => x.MajorId == student.MajorId);
 
-            if (majorSubject == null)
-                throw new Exception("Môn học không thuộc chuyên ngành của sinh viên.");
+            var curriculumYears = await CurriculumYears(student);
+            int? allowedYear = curriculumYears == null ? majorSubject?.YearLevel : (curriculumYears.TryGetValue(subject.Id, out var year) ? year : (int?)null);
+            if (allowedYear == null)
+                throw new Exception("Môn học không thuộc chương trình đào tạo của sinh viên.");
 
-            if (majorSubject.YearLevel > student.YearLevel)
+            if (allowedYear > student.YearLevel)
                 throw new Exception("Sinh viên chưa đủ năm để đăng ký môn này.");
 
             //bool sessionSubjectIsOpen = _unitOfWork
@@ -262,6 +339,15 @@ namespace SchoolProject.Servies
                     include: query => query.Include(x => x.Subject))
                 .Where(HoldsSeat)
                 .ToList();
+
+            var registeredClassIds = currentStudentEnrolls
+                .Where(x => x.ClassSessionId.HasValue)
+                .Select(x => x.ClassSessionId!.Value).Distinct().ToList();
+            var registeredSchedules = await GetSchedulesAsync(registeredClassIds);
+            var newSchedules = await GetSchedulesAsync(new List<int> { classSessionId });
+            if (newSchedules.Any(candidate => registeredSchedules.Any(existing =>
+                HasScheduleConflict(candidate, existing))))
+                throw new Exception("Lớp học phần bị trùng lịch với môn đã đăng ký.");
 
             int currentCredits = currentStudentEnrolls
                 .Where(x => x.Subject != null)
@@ -345,7 +431,7 @@ namespace SchoolProject.Servies
 
                 await feeRepository.AddAsync(fee);
             }
-            else if (existingFee.Status == "Cancelled")
+            else if (existingFee.Status == "Cancelled" || existingFee.Status == "Unpaid")
             {
                 // Kích hoạt lại học phí đã hủy (đơn giá tín chỉ có thể đã thay đổi)
                 decimal amount = subject.Credits * tuitionRate.PricePerCredit;
@@ -464,6 +550,12 @@ namespace SchoolProject.Servies
             // Giữ lịch sử đăng ký và Fee để không vi phạm unique index.
             enroll.Status = EnrollStatus.Dropped;
             enrollRepository.Update(enroll);
+
+            if (fee != null)
+            {
+                fee.Status = "Cancelled";
+                feeRepository.Update(fee);
+            }
 
             var remainingEnrolls = enrollRepository
                 .GetAll(x => x.ClassSessionId == classSessionId)

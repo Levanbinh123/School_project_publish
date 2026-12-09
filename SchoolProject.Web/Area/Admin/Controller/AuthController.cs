@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -129,12 +129,9 @@ namespace SchoolProject.Web.Controllers
                     role = WebSiteRole.Website_Accountant
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
     }

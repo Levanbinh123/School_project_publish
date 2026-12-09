@@ -1,4 +1,4 @@
-﻿
+
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -68,6 +68,11 @@ namespace SchoolProject.Servies
         {
             if (vm == null)
                 throw new Exception("Dữ liệu không được để trống.");
+
+            var session = _unitOfWork.GenericRepository<Session>().GetById(classSession.SessionId);
+            if (session == null || session.Status == SessionStatus.Completed ||
+                classSession.Status == ClassSessionStatus.Completed || classSession.Status == ClassSessionStatus.Cancelled)
+                throw new InvalidOperationException("Dữ liệu học vụ đã khóa.");
 
             if (vm.AttendanceWeight < 0 ||
                 vm.QuizWeight < 0 ||
@@ -164,6 +169,9 @@ namespace SchoolProject.Servies
 
             var repo = _unitOfWork
                 .GenericRepository<GradeConfiguration>();
+
+            if (HasStudentScores(classSession.Id))
+                throw new InvalidOperationException("Không thể tạo trọng số khi lớp đã có điểm tổng kết.");
 
             bool exists = repo.GetAll().Any(
                 x => x.ClassSessionId == vm.ClassSessionId);

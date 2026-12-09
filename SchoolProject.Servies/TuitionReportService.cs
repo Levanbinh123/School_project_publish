@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
@@ -106,12 +106,14 @@ namespace SchoolProject.Servies
                         x.FundsStatus == "TransferPending")
                     .Sum(x => x.TotalAmount),
 
-                TotalRefundPendingAmount = activeFees
-                    .Where(x =>
-                        x.FundsStatus == "RefundPending")
+                TotalRefundPendingAmount = sePayPayments
+                    .Where(x => x.Status == "RefundPending")
+                    .Sum(x => x.Amount) + fees
+                    .Where(x => x.FundsStatus == "RefundPending" &&
+                        !sePayPayments.Any(p => p.FeeId == x.Id && p.Status == "RefundPending"))
                     .Sum(x => x.TotalAmount),
 
-                TotalRefundedAmount = activeFees
+                TotalRefundedAmount = fees
                     .Where(x =>
                         x.FundsStatus == "Refunded")
                     .Sum(x => x.TotalAmount),
@@ -153,8 +155,7 @@ namespace SchoolProject.Servies
             // Lấy học phí của Session.
             var fees = (await _unitOfWork
                 .GenericRepository<Fee>()
-                .GetAllAsync())
-                .Where(x => x.SessionId == sessionId)
+                .GetAllAsync(filter: x => x.SessionId == sessionId))
                 .ToList();
 
             var activeFees = fees

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -41,6 +41,8 @@ namespace SchoolProject.Models
         public DateTime? PaidAt { get; set; }
 
         public DateTime? RefundedAt { get; set; }
+
+        public string? RefundTransactionNo { get; set; }
 
         // Navigation
         public Fee Fee { get; set; } = null!;

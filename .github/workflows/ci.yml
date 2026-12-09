@@ -21,9 +21,8 @@ jobs:
       - name: Build (Release)
         run: dotnet build SchoolProject.sln --configuration Release --no-restore
 
-      # Hiện chưa có dự án test. Khi thêm (ví dụ SchoolProject.Tests, xUnit) hãy bật bước dưới đây:
-      # - name: Test
-      #   run: dotnet test SchoolProject.sln --configuration Release --no-build --verbosity normal
+      - name: Unit tests
+        run: dotnet test SchoolProject.Tests/SchoolProject.Tests.csproj --configuration Release --verbosity normal
 
       - name: Chặn commit bí mật vào appsettings
         run: |

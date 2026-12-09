@@ -1,4 +1,4 @@
-﻿
+
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.AspNetCore.Http;
@@ -42,9 +42,7 @@ namespace SchoolProject.Servies
                 BucketName = _options.BucketName,
                 Key = objectKey,
                 InputStream = stream,
-                ContentType = string.IsNullOrWhiteSpace(file.ContentType)
-                    ? "application/octet-stream"
-                    : file.ContentType,
+                ContentType = "application/octet-stream",
               
 
                 // Cloudflare R2 compatibility

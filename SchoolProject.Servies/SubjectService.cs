@@ -1,4 +1,4 @@
-﻿
+
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -123,6 +123,12 @@ namespace SchoolProject.Servies
             if (exists)
                 throw new Exception(
                     "Tên môn học đã tồn tại trong danh mục.");
+
+            // Credits are used by historical GPA and graduation calculations.
+            if (subject.Credits != vm.Credits &&
+                (_unitOfWork.GenericRepository<Enroll>().Exists(x => x.SubjectId == id) ||
+                 _unitOfWork.GenericRepository<SessionSubject>().Exists(x => x.SubjectId == id)))
+                throw new InvalidOperationException("Không thể đổi tín chỉ môn đã mở trong học kỳ hoặc có đăng ký. Hãy tạo môn mới.");
 
             subject.Name = name;
             subject.Credits = vm.Credits;

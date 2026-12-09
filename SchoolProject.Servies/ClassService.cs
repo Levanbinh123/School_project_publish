@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -260,7 +260,7 @@ namespace SchoolProject.Servies
                         .ToHashSet();
 
                     bool allStudentsFinalized = officialEnrolls.All(
-                        x => finalizedEnrollIds.Contains(x.Id));
+                        x => x.Status != EnrollStatus.Approved && finalizedEnrollIds.Contains(x.Id));
 
                     if (allStudentsFinalized)
                     {
@@ -998,6 +998,21 @@ namespace SchoolProject.Servies
                         // Đã nhận tiền hoặc đang trong quy trình xử lý tiền
                         // Chỉ đánh dấu chờ hoàn tiền, không tự đánh dấu Refunded
                         fee.FundsStatus = "RefundPending";
+                        // Synchronize successful payment records with the refund obligation.
+                        var sePayPaid = await _unitOfWork.GenericRepository<SePayPayment>()
+                            .Query(disabledTracking: false)
+                            .Where(p => p.FeeId == fee.Id && p.Status == "Paid")
+                            .ToListAsync();
+                        foreach (var payment in sePayPaid)
+                            payment.Status = "RefundPending";
+
+                        var vnPayPaid = await _unitOfWork.GenericRepository<VnPayPayment>()
+                            .Query(disabledTracking: false)
+                            .Where(p => p.FeeId == fee.Id && p.Status == "Paid")
+                            .ToListAsync();
+                        foreach (var payment in vnPayPaid)
+                            payment.Status = "RefundPending";
+
                     }
                     else
                     {

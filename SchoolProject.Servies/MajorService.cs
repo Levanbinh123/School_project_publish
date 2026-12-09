@@ -1,4 +1,4 @@
-﻿
+
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -109,6 +109,10 @@ namespace SchoolProject.Servies
 
             if (exists)
                 throw new Exception("Tên ngành đã tồn tại.");
+
+            if (major.RequiredCredits != vm.RequiredCredits &&
+                _unitOfWork.GenericRepository<Student>().Exists(x => x.MajorId == id))
+                throw new InvalidOperationException("Không thể đổi tín chỉ tốt nghiệp của ngành đã có sinh viên khi chưa có phiên bản chương trình đào tạo.");
 
             major.Name = name;
             major.RequiredCredits = vm.RequiredCredits;

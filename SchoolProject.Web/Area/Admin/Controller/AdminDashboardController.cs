@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SchoolProject.Servies;
@@ -33,14 +33,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     data = result
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return StatusCode(500, new
-                {
-                    success = false,
-                    message = "Không thể lấy dữ liệu Dashboard.",
-                    error = ex.Message
-                });
+                throw;
             }
         }
     }

@@ -21,6 +21,8 @@ Yêu cầu: .NET 8 SDK, MySQL 8.
 ```bash
 cd SchoolProject.Web
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost;Port=3306;Database=schoolproject;User=root;Password=<mat_khau>;"
+dotnet user-secrets set "Jwt:Issuer" "SchoolProject"
+dotnet user-secrets set "Jwt:Audience" "SchoolProjectClient"
 dotnet user-secrets set "Jwt:Key" "<chuoi-ngau-nhien-toi-thieu-32-ky-tu>"      # openssl rand -base64 48
 dotnet user-secrets set "Seed:AdminEmail" "admin@example.com"                    # chỉ dùng khi chưa có Admin
 dotnet user-secrets set "Seed:AdminPassword" "<mat-khau-manh>"
@@ -47,7 +49,7 @@ thì ứng dụng **dừng ngay khi khởi động** và nói rõ thiếu khoá 
 | `SePay__*`, `VnPay__*` | Thông tin cổng thanh toán (**bí mật**: `SecretKey`, `IpnSecretKey`, `HashSecret`) |
 | `CloudflareR2__*` | Lưu file bài tập (**bí mật**: `AccessKeyId`, `SecretAccessKey`) |
 
-Mẫu đầy đủ: `SchoolProject.Web/appsettings.Example.json` và `.env.example`.
+Mẫu đầy đủ: `SchoolProject.Web/appsettings.json` và `.env.example`.
 
 ## Chạy bằng Docker
 

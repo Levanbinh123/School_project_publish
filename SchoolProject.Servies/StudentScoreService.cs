@@ -1,4 +1,5 @@
-﻿
+using SchoolProject.Utilities;
+
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -220,7 +221,7 @@ namespace SchoolProject.Servies
         // ============================================================
 
         public async Task<List<StudentScoreViewModel>>
-            CalculateClassScores(string userId, int classSessionId)
+            CalculateClassScores(string userId, int classSessionId, bool finalize = true)
         {
             if (classSessionId <= 0)
                 throw new Exception("ClassSessionId không hợp lệ.");
@@ -319,7 +320,7 @@ namespace SchoolProject.Servies
                         TotalScore = calculated.TotalScore,
                         LetterGrade = calculated.LetterGrade,
                         GPA = calculated.GPA,
-                        IsFinalized = true
+                        IsFinalized = finalize
                     };
 
                     await scoreRepository.AddAsync(score);
@@ -333,18 +334,17 @@ namespace SchoolProject.Servies
                     score.TotalScore = calculated.TotalScore;
                     score.LetterGrade = calculated.LetterGrade;
                     score.GPA = calculated.GPA;
-                    score.IsFinalized = true;
+                    score.IsFinalized = finalize;
 
                     scoreRepository.Update(score);
                 }
 
-                enroll.Status = calculated.TotalScore >= 4.0
-                    ? EnrollStatus.Completed
-                    : EnrollStatus.Failed;
-
-                _unitOfWork
-                    .GenericRepository<Enroll>()
-                    .Update(enroll);
+                if (finalize)
+                {
+                    enroll.Status = calculated.TotalScore >= 4.0
+                        ? EnrollStatus.Completed : EnrollStatus.Failed;
+                    _unitOfWork.GenericRepository<Enroll>().Update(enroll);
+                }
             }
 
             _unitOfWork.Save();
@@ -653,12 +653,8 @@ namespace SchoolProject.Servies
             if (session == null)
                 throw new Exception("Không tìm thấy Session.");
 
-            if (DateTime.Now < session.End)
-            {
-                throw new Exception(
-                    $"Chưa thể tổng kết điểm. Session kết thúc vào " +
-                    $"{session.End:dd/MM/yyyy HH:mm}.");
-            }
+            if (session.Status != SessionStatus.Active || classSession.Status != ClassSessionStatus.InProgress)
+                throw new InvalidOperationException("Học kỳ hoặc lớp học không còn cho phép tổng kết điểm.");
 
             if (DateTime.Now.Date <= classSession.EndDate.Date)
             {
@@ -787,22 +783,10 @@ namespace SchoolProject.Servies
                     classSession);
             }
 
-            double totalScore =
-                attendanceScore *
-                    (double)config.AttendanceWeight / 100
-                +
-                assignmentAverage *
-                    (double)config.QuizWeight / 100
-                +
-                midtermExamScore *
-                    (double)config.MidtermWeight / 100
-                +
-                finalExamScore *
-                    (double)config.FinalWeight / 100;
-
-            totalScore = Math.Round(totalScore, 2);
-
-            var grade = ConvertGrade(totalScore);
+            double totalScore = GradeCalculator.Total(
+                attendanceScore, assignmentAverage, midtermExamScore, finalExamScore,
+                config.AttendanceWeight, config.QuizWeight, config.MidtermWeight, config.FinalWeight);
+            var grade = GradeCalculator.Convert(totalScore);
 
             return new StudentScoreResult
             {
@@ -1010,32 +994,7 @@ namespace SchoolProject.Servies
         // CONVERT GRADE
         // ============================================================
 
-        private (string LetterGrade, double GPA) ConvertGrade(
-            double score)
-        {
-            if (score >= 8.5)
-                return ("A", 4.0);
 
-            if (score >= 8.0)
-                return ("B+", 3.5);
-
-            if (score >= 7.0)
-                return ("B", 3.0);
-
-            if (score >= 6.5)
-                return ("C+", 2.5);
-
-            if (score >= 5.5)
-                return ("C", 2.0);
-
-            if (score >= 5.0)
-                return ("D+", 1.5);
-
-            if (score >= 4.0)
-                return ("D", 1.0);
-
-            return ("F", 0.0);
-        }
     }
 
     // ================================================================

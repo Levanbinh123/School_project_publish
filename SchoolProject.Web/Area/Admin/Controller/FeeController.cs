@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SchoolProject.Servies;
 using SchoolProject.ViewModels;
@@ -31,12 +31,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
 
@@ -62,12 +59,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
 
@@ -96,12 +90,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     data = result
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
 
@@ -131,12 +122,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     data = result
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
 
@@ -166,12 +154,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "Xóa học phí thành công."
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
     }

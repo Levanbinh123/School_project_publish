@@ -22,7 +22,8 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 
 ENV ASPNETCORE_ENVIRONMENT=Production \
-    ReverseProxy__Enabled=true
+    ReverseProxy__Enabled=true \
+    TZ=Asia/Ho_Chi_Minh
 
 COPY --from=build /app/publish .
 

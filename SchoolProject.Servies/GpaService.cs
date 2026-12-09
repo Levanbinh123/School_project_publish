@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+using SchoolProject.Utilities;
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -119,7 +120,7 @@ namespace SchoolProject.Servies
             // Kiểm tra học kỳ
             var session = await _unitOfWork
                 .GenericRepository<Session>()
-                .GetByIdAsync(x => x.Id == sessionId);
+                .GetByIdAsync(x => x.Id == sessionId, include: q => q.Include(x => x.AcademicYearInfo));
 
             if (session == null)
                 throw new Exception("Không tìm thấy học kỳ.");
@@ -133,7 +134,7 @@ namespace SchoolProject.Servies
                 {
                     SessionId = session.Id,
                     SessionName = session.Name,
-                    AcademicYear = session.AcademicYear,
+                    AcademicYear = session.AcademicYearInfo == null ? "" : $"{session.AcademicYearInfo.StartDate.Year}-{session.AcademicYearInfo.EndDate.Year}",
                     SemesterNumber = session.SemesterNumber,
 
                     IsCompleted = false,
@@ -221,13 +222,8 @@ namespace SchoolProject.Servies
             //
             // Nếu trường quy định lấy lần học gần nhất,
             // cần thay đổi chính sách này.
-            var countedRows = completedSemesterRows
-                .GroupBy(x => x.SubjectId)
-                .Select(g => g
-                    .OrderByDescending(x => x.Gpa)
-                    .ThenByDescending(x => x.TotalScore)
-                    .First())
-                .ToList();
+            var countedRows = GpaCalculator.BestAttempts(completedSemesterRows,
+                x => x.SubjectId, x => x.Gpa, x => x.TotalScore).ToList();
 
             var cumulative = Calculate(countedRows);
 
@@ -279,7 +275,9 @@ namespace SchoolProject.Servies
 
                     SessionId = x.SessionId,
                     SessionName = x.Session!.Name,
-                    AcademicYear = x.Session!.AcademicYear,
+                    AcademicYear = x.Session!.AcademicYearInfo == null ? "" :
+                        x.Session.AcademicYearInfo.StartDate.Year.ToString() + "-" +
+                        x.Session.AcademicYearInfo.EndDate.Year.ToString(),
                     SemesterNumber = x.Session!.SemesterNumber,
                     SessionStart = x.Session!.Start,
 
@@ -342,8 +340,8 @@ namespace SchoolProject.Servies
             var first = enrolls[0];
 
             // Kiểm tra tất cả môn hợp lệ đã có điểm chốt chưa
-            bool isCompleted = enrolls.All(
-                x => scoreMap.ContainsKey(x.EnrollId));
+            bool isCompleted = GpaCalculator.AllFinalized(
+                enrolls.Select(x => x.EnrollId), scoreMap.ContainsKey);
 
             // Các môn đã chốt điểm
             var finalizedRows = BuildGpaRows(enrolls, scoreMap);
@@ -475,27 +473,7 @@ namespace SchoolProject.Servies
             int PassedCredits
         ) Calculate(List<GpaScoreRow> rows)
         {
-            int credits = rows.Sum(x => x.Credits);
-
-            if (credits <= 0)
-                return (0, 0, 0, 0);
-
-            double average10 =
-                rows.Sum(x => x.TotalScore * x.Credits) / credits;
-
-            double gpa4 =
-                rows.Sum(x => x.Gpa * x.Credits) / credits;
-
-            int passedCredits = rows
-                .Where(x => x.Gpa >= PassGpa)
-                .Sum(x => x.Credits);
-
-            return (
-                Math.Round(average10, 2),
-                Math.Round(gpa4, 2),
-                credits,
-                passedCredits
-            );
+            return GpaCalculator.Calculate(rows.Select(x => (x.Credits, x.TotalScore, x.Gpa)));
         }
     }
 }

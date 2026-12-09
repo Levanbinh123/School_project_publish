@@ -1,4 +1,4 @@
-﻿
+
 
 
 
@@ -39,7 +39,7 @@ namespace SchoolProject.Controllers
 
         [HttpPost("class-session/{classSessionId:int}/calculate")]
         public async Task<IActionResult> CalculateClassScores(
-            int classSessionId)
+            int classSessionId, [FromQuery] bool finalize = true)
         {
             try
             {
@@ -53,11 +53,11 @@ namespace SchoolProject.Controllers
 
                 var result = await _studentScoreService.CalculateClassScores(
                     GetUserId(),
-                    classSessionId);
+                    classSessionId, finalize);
 
                 return Ok(new
                 {
-                    message = $"Đã tính và chốt điểm cho {result.Count} sinh viên.",
+                    message = finalize ? "Đã chốt điểm lớp." : "Đã lưu điểm nháp.",
                     totalStudents = result.Count,
                     data = result
                 });

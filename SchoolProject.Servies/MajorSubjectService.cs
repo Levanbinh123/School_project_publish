@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
@@ -28,10 +28,6 @@ namespace SchoolProject.Servies
                 throw new Exception(
                     "MajorId hoặc SubjectId không hợp lệ.");
 
-            if (vm.YearLevel < 1 || vm.YearLevel > 4)
-                throw new Exception(
-                    "Năm học phải từ 1 đến 4.");
-
             var majorRepository =
                 _unitOfWork.GenericRepository<Major>();
 
@@ -47,6 +43,9 @@ namespace SchoolProject.Servies
             if (major == null)
                 throw new Exception("Không tìm thấy ngành học.");
 
+            if (vm.YearLevel < 1 || vm.YearLevel > major.StudyDurationYears)
+                throw new ArgumentException("Năm học vượt quá thời gian đào tạo của ngành.");
+
             var subject = await subjectRepository.GetByIdAsync(
                 x => x.Id == vm.SubjectId);
 
@@ -61,11 +60,15 @@ namespace SchoolProject.Servies
                 throw new Exception(
                     "Môn học đã được gán cho ngành này.");
 
+            if (_unitOfWork.GenericRepository<Student>().Exists(x => x.MajorId == vm.MajorId))
+                throw new InvalidOperationException("Không thể thêm môn vào ngành đã có sinh viên khi chưa có phiên bản chương trình đào tạo.");
+
             var majorSubject = new MajorSubject
             {
                 MajorId = vm.MajorId,
                 SubjectId = vm.SubjectId,
-                YearLevel = vm.YearLevel
+                YearLevel = vm.YearLevel,
+                IsRequired = vm.IsRequired
             };
 
             await majorSubjectRepository.AddAsync(majorSubject);
@@ -94,6 +97,9 @@ namespace SchoolProject.Servies
             if (majorSubject == null)
                 throw new Exception(
                     "Môn học chưa được gán cho ngành này.");
+
+            if (_unitOfWork.GenericRepository<Student>().Exists(x => x.MajorId == majorId))
+                throw new InvalidOperationException("Không thể gỡ môn khỏi ngành đã có sinh viên khi chưa có phiên bản chương trình đào tạo.");
 
             repository.Delete(majorSubject);
 
@@ -127,7 +133,8 @@ namespace SchoolProject.Servies
                 SubjectId = x.SubjectId,
                 SubjectName = x.Subject.Name,
 
-                YearLevel = x.YearLevel
+                YearLevel = x.YearLevel,
+                IsRequired = x.IsRequired
             }).ToList();
         }
 
@@ -153,12 +160,10 @@ namespace SchoolProject.Servies
             var repository =
                 _unitOfWork.GenericRepository<MajorSubject>();
 
-            var list = repository.GetAll(
-                include: query => query
-                    .Include(x => x.Major)
-                    .Include(x => x.Subject)
-            )
+            var list = repository.Query()
             .Where(x => x.MajorId == majorId)
+            .Include(x => x.Major)
+            .Include(x => x.Subject)
             .OrderBy(x => x.YearLevel)
             .ThenBy(x => x.SubjectId)
             .ToList();
@@ -171,7 +176,8 @@ namespace SchoolProject.Servies
                 SubjectId = x.SubjectId,
                 SubjectName = x.Subject.Name,
 
-                YearLevel = x.YearLevel
+                YearLevel = x.YearLevel,
+                IsRequired = x.IsRequired
             }).ToList();
         }
     }

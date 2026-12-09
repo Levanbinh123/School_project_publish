@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SchoolProject.Servies;
 using SchoolProject.ViewModels;
@@ -93,14 +93,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                         "Teacher created successfully"
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message,
-                    innerException =
-                        ex.InnerException?.Message
-                });
+                throw;
             }
         }
 
@@ -166,12 +161,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     count = count
                 });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return BadRequest(new
-                {
-                    message = ex.Message
-                });
+                throw;
             }
         }
     }

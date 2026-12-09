@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -53,7 +53,7 @@ namespace SchoolProject.Servies
                 );
 
             if (student == null)
-                throw new Exception("Không tìm thấy sinh viên.");
+                throw new SePayValidationException("Không tìm thấy sinh viên.");
 
             // Tìm học phí của sinh viên
             var fee = await _unitOfWork
@@ -65,13 +65,13 @@ namespace SchoolProject.Servies
                 );
 
             if (fee == null)
-                throw new Exception("Không tìm thấy học phí.");
+                throw new SePayValidationException("Không tìm thấy học phí.");
 
             if (fee.Status == "Paid")
-                throw new Exception("Học phí này đã được thanh toán.");
+                throw new SePayValidationException("Học phí này đã được thanh toán.");
 
             if (fee.TotalAmount <= 0)
-                throw new Exception("Số tiền thanh toán không hợp lệ.");
+                throw new SePayValidationException("Số tiền thanh toán không hợp lệ.");
 
             // Kiểm tra lớp có đang mở thanh toán không
             await GetOpenPaymentClassSession(fee);
@@ -84,7 +84,7 @@ namespace SchoolProject.Servies
           x.Status == "Paid"
       );
             if (vnPayPaid)
-                throw new Exception(
+                throw new SePayValidationException(
                     "Học phí đã được thanh toán qua VNPay."
                 );
 
@@ -97,7 +97,7 @@ namespace SchoolProject.Servies
                 );
 
             if (sePayPayments.Any(x => x.Status == "Paid"))
-                throw new Exception(
+                throw new SePayValidationException(
                     "Học phí đã được thanh toán qua SePay."
                 );
 
@@ -110,6 +110,7 @@ namespace SchoolProject.Servies
                 .FirstOrDefault();
 
             if (pendingPayment != null &&
+                pendingPayment.Amount == fee.TotalAmount &&
                 now - pendingPayment.CreatedAt <
                 TimeSpan.FromMinutes(15))
             {
@@ -168,7 +169,7 @@ namespace SchoolProject.Servies
                         x.SubjectId == fee.SubjectId &&
                         x.SessionId == fee.SessionId &&
                         x.ClassSessionId != null &&
-                        x.Status != EnrollStatus.Dropped
+                        x.Status == EnrollStatus.Registered
                 );
 
             var now = DateTime.Now;
@@ -190,14 +191,14 @@ namespace SchoolProject.Servies
 
             if (validClasses.Count == 0)
             {
-                throw new Exception(
+                throw new SePayValidationException(
                     "Không tìm thấy lớp đang trong thời gian thanh toán."
                 );
             }
 
             if (validClasses.Count > 1)
             {
-                throw new Exception(
+                throw new SePayValidationException(
                     "Sinh viên có nhiều lớp phù hợp. " +
                     "Vui lòng kiểm tra đăng ký."
                 );
@@ -221,17 +222,20 @@ namespace SchoolProject.Servies
                 );
 
             if (payment == null)
-                throw new Exception("Không tìm thấy giao dịch SePay.");
+                throw new SePayValidationException("Không tìm thấy giao dịch SePay.");
 
             if (payment.Status != "Pending")
-                throw new Exception(
+                throw new SePayValidationException(
                     "Giao dịch không còn ở trạng thái chờ thanh toán."
                 );
+
+            if (DateTime.Now - payment.CreatedAt >= TimeSpan.FromMinutes(15))
+                throw new SePayValidationException("Hóa đơn đã hết hạn. Vui lòng tạo lại.");
 
             if (payment.Amount <= 0 ||
                 payment.Amount != decimal.Truncate(payment.Amount))
             {
-                throw new Exception(
+                throw new SePayValidationException(
                     "Số tiền thanh toán phải là số nguyên VND hợp lệ."
                 );
             }
@@ -808,6 +812,22 @@ namespace SchoolProject.Servies
 
             if (refundReason == null && fee != null)
             {
+                var registrations = await _unitOfWork.GenericRepository<Enroll>()
+                    .GetAllAsync(include: q => q.Include(x => x.ClassSession),
+                        filter: x => x.StudentId == fee.StudentId &&
+                            x.SubjectId == fee.SubjectId && x.SessionId == fee.SessionId &&
+                            x.Status == EnrollStatus.Registered);
+                if (!registrations.Any(x => x.ClassSession != null &&
+                    x.ClassSession.Status == ClassSessionStatus.PaymentOpen &&
+                    x.ClassSession.PaymentStartDate.HasValue &&
+                    x.ClassSession.PaymentEndDate.HasValue &&
+                    now >= x.ClassSession.PaymentStartDate.Value &&
+                    now <= x.ClassSession.PaymentEndDate.Value))
+                    refundReason = "Thanh toán đến sau thời hạn hoặc đăng ký không còn hiệu lực.";
+            }
+
+            if (refundReason == null && fee != null)
+            {
                 payment.Status = "Paid";
 
                 fee.Status = "Paid";
@@ -881,7 +901,7 @@ namespace SchoolProject.Servies
                 );
             }
 
-            if (payment.Status == "Voided")
+            if (payment.Status == "Voided" || payment.Status == "Refunded")
             {
                 return (
                     true,

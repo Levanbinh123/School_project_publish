@@ -1,4 +1,4 @@
-﻿using SchoolProject.ViewModels;
+using SchoolProject.ViewModels;
 
 namespace SchoolProject.Servies
 {
@@ -36,6 +36,6 @@ namespace SchoolProject.Servies
         // Giáo viên tính điểm toàn bộ sinh viên trong lớp học phần
         Task<List<StudentScoreViewModel>> CalculateClassScores(
             string userId,
-        int classSessionId);
+        int classSessionId, bool finalize = true);
     }
 }

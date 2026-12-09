@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -15,5 +15,6 @@ namespace SchoolProject.ViewModels
         public string SubjectName { get; set; } = string.Empty;
 
         public int YearLevel { get; set; }
+        public bool? IsRequired { get; set; }
     }
 }

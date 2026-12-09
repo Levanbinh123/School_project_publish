@@ -1,4 +1,4 @@
-﻿using Amazon.Runtime;
+using Amazon.Runtime;
 using Amazon.S3;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -224,6 +224,36 @@ builder.Services
 
                 ClockSkew = TimeSpan.Zero
             };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                var id = principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                var stamp = principal?.FindFirst("security_stamp")?.Value;
+                var manager = context.HttpContext.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
+                var user = string.IsNullOrEmpty(id) ? null : await manager.FindByIdAsync(id);
+                if (user == null || string.IsNullOrEmpty(stamp) ||
+                    stamp != await manager.GetSecurityStampAsync(user) || await manager.IsLockedOutAsync(user))
+                {
+                    context.Fail("Invalid session");
+                    return;
+                }
+                var roles = await manager.GetRolesAsync(user);
+                var tokenRoles = principal!.FindAll(System.Security.Claims.ClaimTypes.Role).Select(c => c.Value);
+                if (!new HashSet<string>(roles).SetEquals(tokenRoles))
+                {
+                    context.Fail("Roles changed");
+                    return;
+                }
+                if (user.StudentId.HasValue)
+                {
+                    var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+                    if (!await db.Students.AnyAsync(x => x.Id == user.StudentId.Value && !x.IsDeleted))
+                        context.Fail("Inactive student");
+                }
+            }
+        };
     });
 
 // =========================
