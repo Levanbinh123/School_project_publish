@@ -44,7 +44,9 @@ public class GradeCorrectionController(IUnitOfWork uow) : ControllerBase
     }
     [Authorize(Roles = "Admin")]
     [HttpGet("pending")]
-    public async Task<IActionResult> Pending() => Ok(await uow.GenericRepository<GradeCorrectionRequest>().Query().Where(x => x.Status == "Pending").OrderBy(x => x.Id).Take(100).ToListAsync());
+    public async Task<IActionResult> Pending() => Ok(await DescribeRequests(
+        uow.GenericRepository<GradeCorrectionRequest>().Query()
+            .Where(x => x.Status == "Pending").OrderBy(x => x.Id).Take(100)));
 
     [Authorize(Roles = "Admin,Teacher")]
     [HttpGet("history")]
@@ -55,7 +57,73 @@ public class GradeCorrectionController(IUnitOfWork uow) : ControllerBase
         if (string.IsNullOrWhiteSpace(userId)) return Unauthorized();
         var query = uow.GenericRepository<GradeCorrectionRequest>().Query();
         if (!User.IsInRole("Admin")) query = query.Where(x => x.RequestedBy == userId);
-        return Ok(await query.OrderByDescending(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync());
+        return Ok(await DescribeRequests(query.OrderByDescending(x => x.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)));
+    }
+
+    // Enrich only the already-authorized request page. Missing/deleted
+    // related records do not hide the historical request.
+    private async Task<object> DescribeRequests(IQueryable<GradeCorrectionRequest> query)
+    {
+        var requests = await query.ToListAsync();
+        if (requests.Count == 0) return Array.Empty<object>();
+        var scoreIds = requests.Select(x => x.StudentScoreId).Distinct().ToArray();
+        var classIds = requests.Select(x => x.ClassSessionId).Distinct().ToArray();
+        var requesterIds = requests.Select(x => x.RequestedBy).Distinct().ToArray();
+
+        var scores = await uow.GenericRepository<StudentScore>().Query()
+            .Where(x => scoreIds.Contains(x.Id))
+            .Select(x => new {
+                x.Id,
+                x.Enroll.StudentId,
+                StudentName = x.Enroll.Student == null ? null :
+                    x.Enroll.Student.FirstName + " " + x.Enroll.Student.LastName
+            }).ToDictionaryAsync(x => x.Id);
+        var classes = await uow.GenericRepository<ClassSession>().Query()
+            .Where(x => classIds.Contains(x.Id))
+            .Select(x => new {
+                x.Id,
+                ClassName = x.Class.Name,
+                SubjectName = x.Subject == null ? null : x.Subject.Name
+            }).ToDictionaryAsync(x => x.Id);
+        var requesters = await uow.GenericRepository<ApplicationUser>().Query()
+            .Where(x => requesterIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.FullName })
+            .ToDictionaryAsync(x => x.Id);
+
+        return requests.Select(r => {
+            scores.TryGetValue(r.StudentScoreId, out var score);
+            classes.TryGetValue(r.ClassSessionId, out var cls);
+            requesters.TryGetValue(r.RequestedBy, out var requester);
+            return new
+            {
+                r.Id,
+                r.StudentScoreId,
+                r.ClassSessionId,
+                r.RequestedBy,
+                r.Reason,
+                r.OldTotal,
+                r.OldAttendance,
+                r.OldQuiz,
+                r.OldMidterm,
+                r.OldFinal,
+                r.ProposedAttendance,
+                r.ProposedQuiz,
+                r.ProposedMidterm,
+                r.ProposedFinal,
+                r.ReviewedBy,
+                r.ReviewReason,
+                r.ReviewedAt,
+                r.ApprovedTotal,
+                r.Status,
+                r.CreatedAt,
+                StudentId = score?.StudentId,
+                StudentName = score?.StudentName,
+                ClassName = cls?.ClassName,
+                SubjectName = cls?.SubjectName,
+                RequesterName = requester?.FullName
+            };
+        }).ToArray();
     }
 
     public sealed class Decision

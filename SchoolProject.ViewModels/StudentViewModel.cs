@@ -18,6 +18,8 @@ namespace SchoolProject.ViewModels
         public string? KeyId { get; set; } = string.Empty;
 
         public int MajorId { get; set; }
+        public int? CurriculumId { get; set; }
+        public StudentStatus Status { get; set; }
 
         public string? MajorName { get; set; }
 
@@ -39,6 +41,8 @@ namespace SchoolProject.ViewModels
             DateOfJoin = student.DateOfJoin;
             KeyId = student.KeyId;
             MajorId = student.MajorId;
+            CurriculumId = student.CurriculumId;
+            Status = student.Status;
             MajorName = student.Major?.Name;
             YearLevel = student.YearLevel;
         }

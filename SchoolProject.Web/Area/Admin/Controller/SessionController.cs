@@ -19,9 +19,9 @@ namespace SchoolProject.Web.Controllers
         }
 
         // GET: api/admin/sessions
-        // Admin, Teacher, Student đều được xem
+        // Admin, Teacher, Student và Accountant được đọc danh sách học kỳ.
         [HttpGet]
-        [Authorize(Roles = "Admin,Teacher,Student")]
+        [Authorize(Roles = "Admin,Teacher,Student,Accountant")]
         public IActionResult GetAll()
         {
             var result = _sessionService.GetAll();

@@ -7,6 +7,7 @@ namespace SchoolProject.ViewModels
         public int Id { get; set; }
         public string Name { get; set; } = string.Empty;
         public int RequiredCredits { get; set; }
+        public double? MinimumGraduationGpa { get; set; }
 
         public MajorViewModel() { }
 
@@ -15,6 +16,7 @@ namespace SchoolProject.ViewModels
             Id = major.Id;
             Name = major.Name;
             RequiredCredits = major.RequiredCredits;
+            MinimumGraduationGpa = major.MinimumGraduationGpa;
         }
     }
 }
