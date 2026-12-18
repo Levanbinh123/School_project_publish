@@ -16,7 +16,8 @@ public class SubjectPrerequisiteController(ApplicationDbContext db) : Controller
     public async Task<IActionResult> Add(int subjectId, int requiredId)
     {
         if (subjectId == requiredId) return BadRequest("A subject cannot require itself.");
-        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        await using var tx = await db.Database.BeginTransactionAsync(
+     System.Data.IsolationLevel.ReadCommitted);
         if (await db.Subjects.CountAsync(x => x.Id == subjectId || x.Id == requiredId) != 2) return NotFound();
         var edges = await db.Set<SubjectPrerequisite>().ToListAsync();
         if (edges.Any(x => x.SubjectId == subjectId && x.RequiredSubjectId == requiredId)) return NoContent();
@@ -40,7 +41,8 @@ public class SubjectPrerequisiteController(ApplicationDbContext db) : Controller
     [HttpDelete("{requiredId:int}")]
     public async Task<IActionResult> Remove(int subjectId, int requiredId)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+        await using var tx = await db.Database.BeginTransactionAsync(
+    System.Data.IsolationLevel.ReadCommitted);
         var edge = await db.Set<SubjectPrerequisite>().FindAsync(subjectId, requiredId);
         if (edge == null) return NoContent();
         if (await db.Set<Enroll>().AnyAsync(x => x.SubjectId == subjectId)) return Conflict("Subject already has enrollment history.");
