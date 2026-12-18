@@ -19,7 +19,11 @@ namespace SchoolProject.ViewModels
         public int? ClassSessionId { get; set; }
 
         public string? ClassName { get; set; }
+
         public int? ClassSessionStatus { get; set; }
+
+        // BỔ SUNG SỐ TÍN CHỈ
+        public int Credits { get; set; }
 
         public EnrollViewModel()
         {
@@ -33,17 +37,23 @@ namespace SchoolProject.ViewModels
 
             SubjectId = enroll.SubjectId;
 
-            SubjectName =
-                enroll.Subject?.Name;
+            SubjectName = enroll.Subject?.Name;
+
+            // LẤY SỐ TÍN CHỈ TỪ MÔN HỌC
+            Credits = enroll.Subject?.Credits ?? 0;
 
             SessionId = enroll.SessionId;
 
-            ClassSessionId =
-                enroll.ClassSessionId;
+            SessionName = enroll.Session?.Name;
 
-            ClassName =
-                enroll.ClassSession?.Class?.Name;
-            ClassSessionStatus=enroll.ClassSession==null?null:(int)enroll.ClassSession.Status;
+            ClassSessionId = enroll.ClassSessionId;
+
+            ClassName = enroll.ClassSession?.Class?.Name;
+
+            ClassSessionStatus =
+                enroll.ClassSession == null
+                    ? null
+                    : (int)enroll.ClassSession.Status;
         }
     }
 }
