@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.EntityFrameworkCore.Storage;
 
 namespace SchoolProject.Repositories
@@ -14,7 +14,8 @@ namespace SchoolProject.Repositories
             CancellationToken cancellationToken = default);
 
         Task<IDbContextTransaction> BeginTransactionAsync(
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            System.Data.IsolationLevel? isolationLevel = null);
 
         // Khóa hàng (SELECT ... FOR UPDATE) để tuần tự hóa các thao tác đồng thời.
         // CHỈ có tác dụng bên trong transaction và phải được gọi TRƯỚC mọi câu SELECT thường

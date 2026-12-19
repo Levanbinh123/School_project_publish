@@ -56,6 +56,8 @@ namespace SchoolProject.ViewModels
         public string FundsStatus { get; set; } = "";
         public bool IsPaymentWindowOpen { get; set; }
         public bool IsOverdue { get; set; }
+        public bool CanConfirmSettlement { get; set; }
+        public string? SettlementReference { get; set; }
         public DateTime? TransferredAt { get; set; }
         public DateTime? RefundedAt { get; set; }
 

@@ -1,143 +1,76 @@
-﻿
+
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
 using System.Linq;
+using Microsoft.EntityFrameworkCore;
 
 namespace SchoolProject.Servies
 {
     public class AdminDashboardService : IAdminDashboardService
     {
         private readonly IUnitOfWork _unitOfWork;
+        private readonly ITuitionReportService _tuition;
 
-        public AdminDashboardService(IUnitOfWork unitOfWork)
+        public AdminDashboardService(IUnitOfWork unitOfWork, ITuitionReportService tuition)
         {
             _unitOfWork = unitOfWork;
+            _tuition = tuition;
         }
 
         public async Task<AdminDashboardViewModel> GetDashboard()
         {
-            // 1. Lấy dữ liệu từ database
-            var students = await _unitOfWork
-                .GenericRepository<Student>()
-                .GetAllAsync();
-
-            var teachers = await _unitOfWork
-                .GenericRepository<Teacher>()
-                .GetAllAsync();
-
-            var classes = await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAllAsync();
-
-            var sessions = await _unitOfWork
-                .GenericRepository<Session>()
-                .GetAllAsync();
-
-            var fees = await _unitOfWork
-                .GenericRepository<Fee>()
-                .GetAllAsync();
-
-            // 2. Khởi tạo Dashboard
+            var students = await _unitOfWork.GenericRepository<Student>().Query()
+                .Where(x => !x.IsDeleted).GroupBy(x => x.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Status, x => x.Count);
+            var classes = await _unitOfWork.GenericRepository<ClassSession>().Query()
+                .GroupBy(x => x.Status).Select(g => new { Status = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Status, x => x.Count);
+            var sessions = await _unitOfWork.GenericRepository<Session>().Query()
+                .GroupBy(x => x.Status).Select(g => new { Status = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Status, x => x.Count);
+            var tuition = await _tuition.GetTuitionOverview();
             var dashboard = new AdminDashboardViewModel
             {
-                GeneratedAt = DateTime.Now
+                GeneratedAt = tuition.GeneratedAt,
+                TotalStudents = students.Values.Sum(),
+                StudyingStudents = students.GetValueOrDefault(StudentStatus.Studying),
+                SuspendedStudents = students.GetValueOrDefault(StudentStatus.Suspended),
+                OnLeaveStudents = students.GetValueOrDefault(StudentStatus.OnLeave),
+                DroppedOutStudents = students.GetValueOrDefault(StudentStatus.DroppedOut),
+                GraduatedStudents = students.GetValueOrDefault(StudentStatus.Graduated),
+                TotalTeachers = await _unitOfWork.GenericRepository<Teacher>().CountAsync(),
+                TotalClasses = classes.Values.Sum(),
+                PlannedClasses = classes.GetValueOrDefault(ClassSessionStatus.Planned),
+                RegistrationClasses = classes.GetValueOrDefault(ClassSessionStatus.OpenForRegistration) +
+                    classes.GetValueOrDefault(ClassSessionStatus.Full) +
+                    classes.GetValueOrDefault(ClassSessionStatus.RegistrationClosed) +
+                    classes.GetValueOrDefault(ClassSessionStatus.AwaitingPaymentApproval) +
+                    classes.GetValueOrDefault(ClassSessionStatus.PaymentOpen) +
+                    classes.GetValueOrDefault(ClassSessionStatus.PaymentClosed),
+                ConfirmedClasses = classes.GetValueOrDefault(ClassSessionStatus.Confirmed),
+                InProgressClasses = classes.GetValueOrDefault(ClassSessionStatus.InProgress),
+                CompletedClasses = classes.GetValueOrDefault(ClassSessionStatus.Completed),
+                CancelledClasses = classes.GetValueOrDefault(ClassSessionStatus.Cancelled),
+                TotalSessions = sessions.Values.Sum(),
+                ActiveSessions = sessions.GetValueOrDefault(SessionStatus.Active),
+                CompletedSessions = sessions.GetValueOrDefault(SessionStatus.Completed)
             };
 
-            // 3. Thống kê sinh viên
-            // Không tính sinh viên đã bị xóa mềm
-            var activeStudents = students
-                .Where(x => !x.IsDeleted)
-                .ToList();
-
-            dashboard.TotalStudents = activeStudents.Count;
-
-            dashboard.StudyingStudents = activeStudents.Count(
-                x => x.Status == StudentStatus.Studying);
-
-            dashboard.SuspendedStudents = activeStudents.Count(
-                x => x.Status == StudentStatus.Suspended);
-
-            dashboard.OnLeaveStudents = activeStudents.Count(
-                x => x.Status == StudentStatus.OnLeave);
-
-            dashboard.DroppedOutStudents = activeStudents.Count(
-                x => x.Status == StudentStatus.DroppedOut);
-
-            dashboard.GraduatedStudents = activeStudents.Count(
-                x => x.Status == StudentStatus.Graduated);
-
-            // 4. Thống kê giảng viên
-            dashboard.TotalTeachers = teachers.Count();
-
-            // 5. Thống kê lớp học
-            dashboard.TotalClasses = classes.Count();
-
-            dashboard.PlannedClasses = classes.Count(
-                x => x.Status == ClassSessionStatus.Planned);
-
-            // Các trạng thái thuộc giai đoạn đăng ký và thanh toán
-            dashboard.RegistrationClasses = classes.Count(x =>
-                x.Status == ClassSessionStatus.OpenForRegistration ||
-                x.Status == ClassSessionStatus.Full ||
-                x.Status == ClassSessionStatus.RegistrationClosed ||
-                x.Status == ClassSessionStatus.AwaitingPaymentApproval ||
-                x.Status == ClassSessionStatus.PaymentOpen ||
-                x.Status == ClassSessionStatus.PaymentClosed);
-
-            dashboard.ConfirmedClasses = classes.Count(
-                x => x.Status == ClassSessionStatus.Confirmed);
-
-            dashboard.InProgressClasses = classes.Count(
-                x => x.Status == ClassSessionStatus.InProgress);
-
-            dashboard.CompletedClasses = classes.Count(
-                x => x.Status == ClassSessionStatus.Completed);
-
-            dashboard.CancelledClasses = classes.Count(
-                x => x.Status == ClassSessionStatus.Cancelled);
-
-            // 6. Thống kê học kỳ
-            dashboard.TotalSessions = sessions.Count();
-
-            dashboard.ActiveSessions = sessions.Count(
-                x => x.Status == SessionStatus.Active);
-
-            dashboard.CompletedSessions = sessions.Count(
-                x => x.Status == SessionStatus.Completed);
-
             // 7. Thống kê học phí
-            dashboard.TotalFees = fees.Count();
-
-            var paidFees = fees
-                .Where(x => x.Status == "Paid")
-                .ToList();
-
-            dashboard.PaidFees = paidFees.Count;
-
-            // Bao gồm tất cả khoản phí chưa có trạng thái Paid
-            dashboard.UnpaidFees = fees.Count(
-                x => x.Status != "Paid");
-
-            // Tổng số tiền học phí phải thu
-            dashboard.TotalExpectedAmount = fees.Sum(
-                x => x.TotalAmount);
-
-            // Tổng số tiền sinh viên đã thanh toán
-            dashboard.TotalPaidAmount = paidFees.Sum(
-                x => x.TotalAmount);
-
-            // Tiền đã thu nhưng vẫn đang được giữ
-            dashboard.TotalHeldAmount = fees
-                .Where(x =>
-                    x.Status == "Paid" &&
-                    x.FundsStatus == "Held")
-                .Sum(x => x.TotalAmount);
-
-            // Tiền đã chuyển về tài khoản nhà trường
-            dashboard.TotalTransferredAmount = fees
-                .Where(x => x.FundsStatus == "Transferred")
-                .Sum(x => x.TotalAmount);
+            // Dùng cùng nguồn số liệu với báo cáo học phí toàn hệ thống.
+            dashboard.TotalFees = tuition.TotalFees;
+            dashboard.PaidFees = tuition.PaidFees;
+            dashboard.UnpaidFees = tuition.UnpaidFees;
+            dashboard.TotalExpectedAmount = tuition.TotalExpectedAmount;
+            dashboard.TotalPaidAmount = tuition.TotalPaidAmount;
+            dashboard.TotalUnpaidAmount = tuition.TotalUnpaidAmount;
+            dashboard.TotalHeldAmount = tuition.TotalHeldAmount;
+            dashboard.TotalTransferredAmount = tuition.TotalTransferredAmount;
+            dashboard.TotalTransferPendingAmount = tuition.TotalTransferPendingAmount;
+            dashboard.TotalRefundPendingAmount = tuition.TotalRefundPendingAmount;
+            dashboard.TotalRefundedAmount = tuition.TotalRefundedAmount;
 
             return dashboard;
         }

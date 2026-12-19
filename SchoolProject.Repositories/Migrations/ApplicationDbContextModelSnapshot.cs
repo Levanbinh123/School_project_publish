@@ -22,6 +22,25 @@ namespace SchoolProject.Repositories.Migrations
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
 
+            modelBuilder.Entity("SchoolProject.Models.Faculty", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+                    b.Property<string>("Name").IsRequired().HasMaxLength(150).HasColumnType("varchar(150)");
+                    b.HasKey("Id");
+                    b.HasIndex("Name").IsUnique();
+                    b.ToTable("Faculties");
+                });
+            modelBuilder.Entity("SchoolProject.Models.Department", b =>
+                {
+                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+                    b.Property<string>("Name").IsRequired().HasMaxLength(150).HasColumnType("varchar(150)");
+                    b.Property<int>("FacultyId").HasColumnType("int");
+                    b.HasKey("Id");
+                    b.HasIndex("FacultyId", "Name").IsUnique();
+                    b.ToTable("Departments");
+                });
             modelBuilder.Entity("SchoolProject.Models.Curriculum", b =>
                 {
                     b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
@@ -732,6 +751,8 @@ namespace SchoolProject.Repositories.Migrations
                     b.HasIndex("StudentId", "SubjectId", "SessionId")
                         .IsUnique();
 
+                    b.Property<string>("SettlementReference").HasMaxLength(80).HasColumnType("varchar(80)");
+
                     b.ToTable("Fees");
                 });
 
@@ -798,6 +819,9 @@ namespace SchoolProject.Repositories.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.Property<int?>("FacultyId").HasColumnType("int");
+                    b.HasIndex("FacultyId");
 
                     b.ToTable("Majors");
                 });
@@ -1275,6 +1299,9 @@ namespace SchoolProject.Repositories.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.Property<int?>("DepartmentId").HasColumnType("int");
+                    b.HasIndex("DepartmentId");
 
                     b.ToTable("Teachers");
                 });
@@ -1870,6 +1897,18 @@ namespace SchoolProject.Repositories.Migrations
             modelBuilder.Entity("SchoolProject.Models.Teacher", b =>
                 {
                     b.Navigation("TeacherSessions");
+                });
+            modelBuilder.Entity("SchoolProject.Models.Major", b =>
+                {
+                    b.HasOne("SchoolProject.Models.Faculty", null).WithMany().HasForeignKey("FacultyId").OnDelete(DeleteBehavior.Restrict);
+                });
+            modelBuilder.Entity("SchoolProject.Models.Teacher", b =>
+                {
+                    b.HasOne("SchoolProject.Models.Department", null).WithMany().HasForeignKey("DepartmentId").OnDelete(DeleteBehavior.Restrict);
+                });
+            modelBuilder.Entity("SchoolProject.Models.Department", b =>
+                {
+                    b.HasOne("SchoolProject.Models.Faculty", null).WithMany().HasForeignKey("FacultyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 #pragma warning restore 612, 618
         }

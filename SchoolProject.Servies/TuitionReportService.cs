@@ -15,12 +15,24 @@ namespace SchoolProject.Servies
             _unitOfWork = unitOfWork;
         }
 
+        private static decimal RefundAmount(IEnumerable<Fee> fees, IEnumerable<SePayPayment> sePay,
+            IEnumerable<VnPayPayment> vnPay, string status)
+        {
+            var sp = sePay.Where(x => x.Status == status).ToList();
+            var vp = vnPay.Where(x => x.Status == status).ToList();
+            var gatewayFeeIds = sp.Select(x => x.FeeId).Concat(vp.Select(x => x.FeeId)).ToHashSet();
+            return sp.Sum(x => x.Amount) + vp.Sum(x => x.Amount) +
+                fees.Where(x => x.FundsStatus == status &&
+                    (x.PaymentMethod == "CASH" || !gatewayFeeIds.Contains(x.Id))).Sum(x => x.TotalAmount);
+        }
+
         // ============================================================
         // 1. BÁO CÁO TỔNG QUAN HỌC PHÍ
         // ============================================================
 
         public async Task<TuitionReportViewModel> GetTuitionOverview()
         {
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
             var fees = await _unitOfWork
                 .GenericRepository<Fee>()
                 .GetAllAsync();
@@ -32,15 +44,11 @@ namespace SchoolProject.Servies
             var vnPayPayments = await _unitOfWork.GenericRepository<VnPayPayment>().GetAllAsync();
             // Hóa đơn đã hủy/chờ hoàn/đã hoàn không còn là khoản phải thu.
             var activeFees = fees
-                .Where(x => x.Status != "Cancelled" && x.FundsStatus != "RefundPending" && x.FundsStatus != "Refunded")
+                .Where(SchoolProject.Utilities.TuitionPolicy.IsReceivable)
                 .ToList();
 
             var paidFees = activeFees
                 .Where(x => x.Status == "Paid")
-                .ToList();
-
-            var unpaidFees = activeFees
-                .Where(x => x.Status == "Unpaid")
                 .ToList();
 
             var pendingFees = activeFees
@@ -74,7 +82,7 @@ namespace SchoolProject.Servies
                 // Trạng thái hóa đơn
                 PaidFees = paidFees.Count,
 
-                UnpaidFees = unpaidFees.Count,
+                UnpaidFees = activeFees.Count(x => x.Status != "Paid"),
 
                 PendingFees = pendingFees.Count,
 
@@ -107,21 +115,8 @@ namespace SchoolProject.Servies
                         x.FundsStatus == "TransferPending")
                     .Sum(x => x.TotalAmount),
 
-                TotalRefundPendingAmount = sePayPayments.Where(x => x.Status == "RefundPending").Sum(x => x.Amount)
-                    + vnPayPayments.Where(x => x.Status == "RefundPending").Sum(x => x.Amount)
-                    + fees.Where(x => x.FundsStatus == "RefundPending" &&
-                        (x.PaymentMethod == "CASH" ||
-                         (!sePayPayments.Any(p => p.FeeId == x.Id && p.Status == "RefundPending") &&
-                          !vnPayPayments.Any(p => p.FeeId == x.Id && p.Status == "RefundPending"))))
-                        .Sum(x => x.TotalAmount),
-
-                TotalRefundedAmount = sePayPayments.Where(x => x.Status == "Refunded").Sum(x => x.Amount)
-                    + vnPayPayments.Where(x => x.Status == "Refunded").Sum(x => x.Amount)
-                    + fees.Where(x => x.FundsStatus == "Refunded" &&
-                        (x.PaymentMethod == "CASH" ||
-                         (!sePayPayments.Any(p => p.FeeId == x.Id && p.Status == "Refunded") &&
-                          !vnPayPayments.Any(p => p.FeeId == x.Id && p.Status == "Refunded"))))
-                        .Sum(x => x.TotalAmount),
+                TotalRefundPendingAmount = RefundAmount(fees, sePayPayments, vnPayPayments, "RefundPending"),
+                TotalRefundedAmount = RefundAmount(fees, sePayPayments, vnPayPayments, "Refunded"),
 
                 // SePay
                 SePayPaymentCount = sePayPayments
@@ -134,6 +129,7 @@ namespace SchoolProject.Servies
                 GeneratedAt = DateTime.Now
             };
 
+            await transaction.CommitAsync();
             return result;
         }
 
@@ -144,6 +140,7 @@ namespace SchoolProject.Servies
         public async Task<TuitionSessionReportViewModel> GetTuitionBySession(
             int sessionId)
         {
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
             // Lấy Session và thông tin năm học liên kết.
             var session = await _unitOfWork
                 .GenericRepository<Session>()
@@ -163,8 +160,13 @@ namespace SchoolProject.Servies
                 .GetAllAsync(filter: x => x.SessionId == sessionId))
                 .ToList();
 
+            var sePayPayments = await _unitOfWork.GenericRepository<SePayPayment>()
+                .GetAllAsync(filter: x => x.Fee.SessionId == sessionId);
+            var vnPayPayments = await _unitOfWork.GenericRepository<VnPayPayment>()
+                .GetAllAsync(filter: x => x.Fee.SessionId == sessionId);
+
             var activeFees = fees
-                .Where(x => x.Status != "Cancelled" && x.FundsStatus != "RefundPending" && x.FundsStatus != "Refunded")
+                .Where(SchoolProject.Utilities.TuitionPolicy.IsReceivable)
                 .ToList();
 
             var paidFees = activeFees
@@ -225,11 +227,18 @@ namespace SchoolProject.Servies
                     .Sum(x => x.TotalAmount),
 
                 TotalTransferredAmount = activeFees
-                    .Where(x =>
-                        x.FundsStatus == "Transferred")
-                    .Sum(x => x.TotalAmount)
+                    .Where(x => x.FundsStatus == "Transferred")
+                    .Sum(x => x.TotalAmount),
+                TotalLateFee = activeFees.Sum(x => x.LateFee),
+                PendingFees = activeFees.Count(x => x.Status == "Pending"),
+                TotalOverdueAmount = overdueFees.Sum(x => x.TotalAmount),
+                TotalTransferPendingAmount = activeFees.Where(x => x.FundsStatus == "TransferPending").Sum(x => x.TotalAmount),
+                TotalRefundPendingAmount = RefundAmount(fees, sePayPayments, vnPayPayments, "RefundPending"),
+                TotalRefundedAmount = RefundAmount(fees, sePayPayments, vnPayPayments, "Refunded")
+
             };
 
+            await transaction.CommitAsync();
             return result;
         }
     }

@@ -42,6 +42,8 @@ namespace SchoolProject.Repositories
         public DbSet<Class> Classes { get; set; }
         public DbSet<ClassSession> ClassSessions { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
+        public DbSet<Faculty> Faculties { get; set; }
+        public DbSet<Department> Departments { get; set; }
         public DbSet<Major> Majors { get; set; }
         public DbSet<MajorSubject> MajorSubjects { get; set; }
         // public DbSet<SubjectYear> SubjectYears { get; set; }
@@ -52,6 +54,14 @@ namespace SchoolProject.Repositories
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<Fee>().Property(x => x.SettlementReference).HasMaxLength(80);
+            builder.Entity<Faculty>().Property(x => x.Name).HasMaxLength(150).IsRequired();
+            builder.Entity<Faculty>().HasIndex(x => x.Name).IsUnique();
+            builder.Entity<Department>().Property(x => x.Name).HasMaxLength(150).IsRequired();
+            builder.Entity<Department>().HasIndex(x => new { x.FacultyId, x.Name }).IsUnique();
+            builder.Entity<Department>().HasOne<Faculty>().WithMany().HasForeignKey(x => x.FacultyId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<Major>().HasOne<Faculty>().WithMany().HasForeignKey(x => x.FacultyId).OnDelete(DeleteBehavior.Restrict);
+            builder.Entity<Teacher>().HasOne<Department>().WithMany().HasForeignKey(x => x.DepartmentId).OnDelete(DeleteBehavior.Restrict);
             builder.Entity<Student>().HasOne<Curriculum>().WithMany().HasForeignKey(x => x.CurriculumId).OnDelete(DeleteBehavior.Restrict);
             builder.Entity<Curriculum>().ToTable("Curricula");
             builder.Entity<Curriculum>().HasIndex(x => new { x.MajorId, x.Version }).IsUnique();

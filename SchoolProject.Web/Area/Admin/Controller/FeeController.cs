@@ -142,6 +142,20 @@ namespace SchoolProject.Web.Area.Admin.Controller
             }
         }
 
+        [HttpPost("{id:int}/confirm-settlement")]
+        public async Task<IActionResult> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm)
+        {
+            try
+            {
+                var result = await _feeService.ConfirmSettlement(id, vm);
+                return Ok(new { message = "Đã xác nhận đối soát khoản thu.", data = result });
+            }
+            catch (FeeOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
         // =====================================================
         // DELETE FEE
         // DELETE: api/admin/fees/{id}

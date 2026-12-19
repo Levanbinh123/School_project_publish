@@ -70,46 +70,23 @@ namespace SchoolProject.Servies
 
             DateTime now = DateTime.Now;
 
-            var classSessions = await db.ClassSessions
-                .Where(x =>
-                    x.Status == ClassSessionStatus.Planned ||
-                    x.Status == ClassSessionStatus.OpenForRegistration ||
-                    x.Status == ClassSessionStatus.Full ||
-                    x.Status == ClassSessionStatus.RegistrationClosed ||
-                    x.Status == ClassSessionStatus.AwaitingPaymentApproval ||
-                    x.Status == ClassSessionStatus.PaymentOpen ||
-                    x.Status == ClassSessionStatus.PaymentClosed ||
-                    x.Status == ClassSessionStatus.Confirmed ||
-                    x.Status == ClassSessionStatus.InProgress)
-                .ToListAsync(cancellationToken);
+            var classSessionIds = await db.ClassSessions.AsNoTracking()
+                .Where(x => x.Status != ClassSessionStatus.Cancelled && x.Status != ClassSessionStatus.Completed)
+                .OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(cancellationToken);
 
-            var classSessionIds = classSessions
-                .Select(x => x.Id)
-                .ToList();
-
-            var seatCounts = await db.Enrolls
-                .AsNoTracking()
-                .Where(x =>
-                    x.ClassSessionId != null &&
-                    classSessionIds.Contains(x.ClassSessionId.Value) &&
-                    x.Status != EnrollStatus.Dropped &&
-                    x.Status != EnrollStatus.PaymentExpired)
-                .GroupBy(x => x.ClassSessionId!.Value)
-                .Select(g => new
-                {
-                    ClassSessionId = g.Key,
-                    Count = g.Count()
-                })
-                .ToDictionaryAsync(
-                    x => x.ClassSessionId,
-                    x => x.Count,
-                    cancellationToken);
-
-            bool changed = false;
-
-            foreach (var entity in classSessions)
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            foreach (var id in classSessionIds)
             {
-                seatCounts.TryGetValue(entity.Id, out int actualCount);
+                await using var transaction = await uow.BeginTransactionAsync(cancellationToken);
+                await uow.LockClassSessionAsync(id, cancellationToken);
+                var entity = await db.ClassSessions.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+                if (entity == null || entity.Status == ClassSessionStatus.Cancelled ||
+                    entity.Status == ClassSessionStatus.Completed)
+                    continue;
+                var actualCount = await db.Enrolls.CountAsync(x => x.ClassSessionId == id &&
+                    x.Status != EnrollStatus.Dropped && x.Status != EnrollStatus.PaymentExpired,
+                    cancellationToken);
+                bool changed = false;
 
                 // Cập nhật sĩ số thực tế
                 if (entity.EnrolledCount != actualCount)
@@ -262,15 +239,10 @@ namespace SchoolProject.Servies
                         changed = true;
                     }
                 }
-            }
-
-            if (changed)
-            {
-                await db.SaveChangesAsync(cancellationToken);
-
-                _logger.LogInformation(
-                    "Updated ClassSession statuses at {Time}.",
-                    now);
+                if (changed)
+                    await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
             }
         }
     }

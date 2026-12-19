@@ -34,9 +34,18 @@ namespace SchoolProject.Servies
                 .GetAll(include: q => q.Include(f => f.Student).Include(f => f.Subject).Include(f => f.Session))
                 .ToList();
 
-            return fees
-                .Select(x => new FeeViewModel(x))
-                .ToList();
+            var official = await _unitOfWork.GenericRepository<Enroll>().Query()
+                .Where(e => e.ClassSessionId != null && e.ClassSession != null &&
+                    (e.Status == EnrollStatus.Approved || e.Status == EnrollStatus.Completed || e.Status == EnrollStatus.Failed) &&
+                    (e.ClassSession.Status == ClassSessionStatus.Confirmed || e.ClassSession.Status == ClassSessionStatus.InProgress ||
+                     e.ClassSession.Status == ClassSessionStatus.Completed))
+                .Select(e => new { e.StudentId, e.SubjectId, e.SessionId }).ToListAsync();
+            var eligible = official.Select(e => (e.StudentId, e.SubjectId, e.SessionId)).ToHashSet();
+            return fees.Select(f => new FeeViewModel(f) {
+                SettlementReference = f.SettlementReference,
+                CanConfirmSettlement = SchoolProject.Utilities.TuitionPolicy.CanReconcile(f) &&
+                    eligible.Contains((f.StudentId, f.SubjectId, f.SessionId))
+            }).ToList();
         }
 
 
@@ -57,7 +66,16 @@ namespace SchoolProject.Servies
                 return null;
             }
 
-            return new FeeViewModel(fee);
+            return new FeeViewModel(fee) {
+                SettlementReference = fee.SettlementReference,
+                CanConfirmSettlement = SchoolProject.Utilities.TuitionPolicy.CanReconcile(fee) &&
+                    await _unitOfWork.GenericRepository<Enroll>().Query().AnyAsync(e =>
+                        e.StudentId == fee.StudentId && e.SubjectId == fee.SubjectId && e.SessionId == fee.SessionId &&
+                        e.ClassSession != null &&
+                        (e.Status == EnrollStatus.Approved || e.Status == EnrollStatus.Completed || e.Status == EnrollStatus.Failed) &&
+                        (e.ClassSession.Status == ClassSessionStatus.Confirmed || e.ClassSession.Status == ClassSessionStatus.InProgress ||
+                         e.ClassSession.Status == ClassSessionStatus.Completed))
+            };
         }
 
 
@@ -369,6 +387,54 @@ namespace SchoolProject.Servies
             await _unitOfWork.SaveAsync();
             await transaction.CommitAsync();
             return new FeeViewModel(fee);
+        }
+
+        // Admin records evidence of externally completed settlement; never sends money.
+        public async Task<FeeViewModel> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm)
+        {
+            var reference = vm.Reference?.Trim() ?? "";
+            if (reference.Length == 0 || reference.Length > 80 || reference.Any(char.IsControl))
+                throw new FeeOperationException("Nhập mã chứng từ đối soát (tối đa 80 ký tự).");
+            var snapshot = await _unitOfWork.GenericRepository<Fee>().GetByIdAsync(f => f.Id == id);
+            if (snapshot == null) throw new KeyNotFoundException("Không tìm thấy học phí.");
+            var classIds = await _unitOfWork.GenericRepository<Enroll>().Query()
+                .Where(e => e.StudentId == snapshot.StudentId && e.SubjectId == snapshot.SubjectId &&
+                    e.SessionId == snapshot.SessionId && e.ClassSessionId.HasValue &&
+                    (e.Status == EnrollStatus.Approved || e.Status == EnrollStatus.Completed || e.Status == EnrollStatus.Failed))
+                .Select(e => e.ClassSessionId!.Value).Distinct().ToListAsync();
+            if (classIds.Count != 1)
+                throw new FeeOperationException("Chỉ đối soát học phí của lớp đã được xác nhận mở.");
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
+            await _unitOfWork.LockClassSessionAsync(classIds[0]);
+            await _unitOfWork.LockFeeAsync(id);
+            var fee = await _unitOfWork.GenericRepository<Fee>().GetByIdAsync(f => f.Id == id, disabledTracking: false);
+            if (fee == null) throw new KeyNotFoundException("Không tìm thấy học phí.");
+            if (!SchoolProject.Utilities.TuitionPolicy.CanReconcile(fee) || vm.Amount != fee.TotalAmount)
+                throw new FeeOperationException("Khoản phí không đủ điều kiện đối soát hoặc số tiền không khớp.");
+            var valid = await _unitOfWork.GenericRepository<Enroll>().Query().AnyAsync(e =>
+                e.StudentId == fee.StudentId && e.SubjectId == fee.SubjectId && e.SessionId == fee.SessionId &&
+                e.ClassSessionId == classIds[0] && e.ClassSession != null &&
+                (e.Status == EnrollStatus.Approved || e.Status == EnrollStatus.Completed || e.Status == EnrollStatus.Failed) &&
+                (e.ClassSession.Status == ClassSessionStatus.Confirmed || e.ClassSession.Status == ClassSessionStatus.InProgress ||
+                 e.ClassSession.Status == ClassSessionStatus.Completed));
+            if (!valid) throw new FeeOperationException("Lớp không còn đủ điều kiện đối soát.");
+            bool evidence = fee.PaymentMethod switch
+            {
+                "CASH" => true, // phiếu thu đã được lưu khi Admin xác nhận tiền mặt
+                "SEPAY" => await _unitOfWork.GenericRepository<SePayPayment>().Query().AnyAsync(p =>
+                    p.FeeId == id && p.Status == "Paid" && p.TransactionId == fee.TransactionId && p.Amount == fee.TotalAmount),
+                "VNPAY" => await _unitOfWork.GenericRepository<VnPayPayment>().Query().AnyAsync(p =>
+                    p.FeeId == id && p.Status == "Paid" && p.TransactionNo == fee.TransactionId && p.Amount == fee.TotalAmount),
+                _ => false
+            };
+            if (!evidence) throw new FeeOperationException("Không tìm thấy chứng từ thanh toán hợp lệ; cần kiểm tra giao dịch.");
+            fee.FundsStatus = "Transferred";
+            fee.TransferredAt = DateTime.Now;
+            fee.SettlementReference = reference;
+            _audit.Record($"Đối soát học phí: fee={id}; amount={vm.Amount}; reference={reference}; method={fee.PaymentMethod}");
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
+            return new FeeViewModel(fee) { SettlementReference = fee.SettlementReference };
         }
 
         // ============================================================

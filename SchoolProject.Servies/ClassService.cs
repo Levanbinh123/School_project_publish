@@ -465,22 +465,9 @@ namespace SchoolProject.Servies
                 )
                 .ToList();
 
-            bool changed = false;
-
+            // Chỉ tính trạng thái hiển thị. Không ghi dữ liệu từ GET để tránh ghi đè thao tác Admin.
             foreach (var entity in list)
-            {
-                if (SyncClassSessionStatus(entity))
-                {
-                    _unitOfWork
-                        .GenericRepository<ClassSession>()
-                        .Update(entity);
-
-                    changed = true;
-                }
-            }
-
-            if (changed)
-                await _unitOfWork.SaveAsync();
+                SyncClassSessionStatus(entity);
 
             return list.Select(MapClassSession).ToList();
         }
@@ -641,8 +628,24 @@ namespace SchoolProject.Servies
         // =====================================================
         // 15. ADMIN APPROVES PAYMENT PERIOD - 7 DAYS
         // =====================================================
+        private async Task<List<Fee>> LockClassFees(ClassSession entity, List<int> studentIds)
+        {
+            var query = _unitOfWork.GenericRepository<Fee>().Query()
+                .Where(x => studentIds.Contains(x.StudentId) &&
+                    x.SubjectId == entity.SubjectId && x.SessionId == entity.SessionId);
+            var feeIds = await query.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync();
+            foreach (var feeId in feeIds)
+                await _unitOfWork.LockFeeAsync(feeId);
+            // READ COMMITTED: đọc lại sau khi đã lấy khóa, không dùng snapshot trước khóa.
+            return await _unitOfWork.GenericRepository<Fee>().Query(disabledTracking: false)
+                .Where(x => feeIds.Contains(x.Id)).OrderBy(x => x.Id).ToListAsync();
+        }
+
         public async Task ApprovePaymentPeriod(int id)
         {
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(
+                isolationLevel: System.Data.IsolationLevel.ReadCommitted);
+            await _unitOfWork.LockClassSessionAsync(id);
             var entity = await GetClassSessionEntity(id);
 
             if (entity == null)
@@ -669,7 +672,7 @@ namespace SchoolProject.Servies
                 throw new Exception("Sĩ số vượt quá giới hạn lớp.");
 
             var enrolls = entity.Enrolls?
-                .Where(x => x.Status != EnrollStatus.Dropped)
+                .Where(x => x.Status == EnrollStatus.Registered)
                 .ToList() ?? new List<Enroll>();
 
             if (enrolls.Count == 0)
@@ -681,13 +684,10 @@ namespace SchoolProject.Servies
                 .Distinct()
                 .ToList();
 
-            var fees = _unitOfWork
-                .GenericRepository<Fee>()
-                .GetAll(filter: x =>
-                    studentIds.Contains(x.StudentId) &&
-                    x.SubjectId == entity.SubjectId &&
-                    x.SessionId == entity.SessionId)
-                .ToList();
+            var fees = await LockClassFees(entity, studentIds);
+
+            if (fees.Any(f => f.Status == "Cancelled" || f.FundsStatus is "RefundPending" or "Refunded"))
+                throw new Exception("Lớp còn học phí đã hủy hoặc đang hoàn tiền. Hãy kiểm tra đăng ký.");
 
             // Không mở thanh toán nếu còn sinh viên chưa có Fee
             var feeStudentIds = fees
@@ -736,7 +736,9 @@ namespace SchoolProject.Servies
                 .GenericRepository<ClassSession>()
                 .Update(entity);
 
-            _unitOfWork.Save();
+            _audit.Record($"Mở thu học phí lớp {id}: {paymentStart:O} - {paymentEnd:O}.");
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
         }
 
         // =====================================================
@@ -756,16 +758,16 @@ namespace SchoolProject.Servies
 
             var fees = GetClassSessionFees(entity);
 
-            int paidCount = fees.Count(x => x.Status == "Paid");
+            int paidCount = fees.Count(x => x.Status == "Paid" && SchoolProject.Utilities.TuitionPolicy.IsReceivable(x));
 
             int unpaidCount = enrolls.Count - paidCount;
 
             decimal collectedAmount = fees
-                .Where(x => x.Status == "Paid")
+                .Where(x => x.Status == "Paid" && SchoolProject.Utilities.TuitionPolicy.IsReceivable(x))
                 .Sum(x => x.TotalAmount);
 
             decimal unpaidAmount = fees
-                .Where(x => x.Status != "Paid")
+                .Where(x => x.Status != "Paid" && SchoolProject.Utilities.TuitionPolicy.IsReceivable(x))
                 .Sum(x => x.TotalAmount);
 
             return new ClassSessionPaymentSummaryViewModel
@@ -793,6 +795,9 @@ namespace SchoolProject.Servies
         // =====================================================
         public async Task ConfirmClassSession(int id)
         {
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(
+                isolationLevel: System.Data.IsolationLevel.ReadCommitted);
+            await _unitOfWork.LockClassSessionAsync(id);
             var entity = await GetClassSessionEntity(id);
 
             if (entity == null)
@@ -811,7 +816,7 @@ namespace SchoolProject.Servies
                 requireActive: true);
 
             var enrolls = entity.Enrolls?
-                .Where(x => x.Status != EnrollStatus.Dropped)
+                .Where(x => x.Status == EnrollStatus.Registered)
                 .ToList() ?? new List<Enroll>();
 
             var studentIds = enrolls
@@ -819,17 +824,12 @@ namespace SchoolProject.Servies
                 .Distinct()
                 .ToList();
 
-            var fees = _unitOfWork
-                .GenericRepository<Fee>()
-                .GetAll(filter: x =>
-                    studentIds.Contains(x.StudentId) &&
-                    x.SubjectId == entity.SubjectId &&
-                    x.SessionId == entity.SessionId)
-                .ToList();
+            var fees = await LockClassFees(entity, studentIds);
 
             // Chỉ lấy sinh viên có học phí Paid
             var paidStudentIds = fees
-                .Where(x => x.Status == "Paid")
+                .Where(x => x.Status == "Paid" &&
+                    x.FundsStatus is "Held" or "TransferPending" or "Transferred")
                 .Select(x => x.StudentId)
                 .ToHashSet();
 
@@ -842,6 +842,11 @@ namespace SchoolProject.Servies
                     $"Số sinh viên đã thanh toán chưa đủ tối thiểu. " +
                     $"Đã thanh toán: {paidCount}/{entity.MinStudents}.");
             }
+
+            // Mở lớp chỉ tạo nghĩa vụ đối soát, không giả lập chuyển khoản ngân hàng.
+            foreach (var fee in fees.Where(x => paidStudentIds.Contains(x.StudentId)))
+                if (fee.FundsStatus == "Held")
+                    fee.FundsStatus = "TransferPending";
 
             // Chỉ duyệt sinh viên đã thanh toán
             // Phân loại sinh viên theo trạng thái thanh toán
@@ -883,8 +888,6 @@ namespace SchoolProject.Servies
                     .Update(enroll);
             }
 
-            // Sinh viên chưa trả tiền giữ trạng thái Registered.
-            // Không được đưa vào danh sách học chính thức.
 
             entity.EnrolledCount = paidCount;
             entity.Status = ClassSessionStatus.Confirmed;
@@ -897,7 +900,8 @@ namespace SchoolProject.Servies
                 .GenericRepository<ClassSession>()
                 .Update(entity);
 
-            _unitOfWork.Save();
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
         }
 
         // =====================================================
@@ -910,7 +914,7 @@ namespace SchoolProject.Servies
         public async Task CancelClassSession(int id)
         {
             await using var transaction =
-                await _unitOfWork.BeginTransactionAsync();
+                await _unitOfWork.BeginTransactionAsync(isolationLevel: System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
@@ -960,24 +964,8 @@ namespace SchoolProject.Servies
                     .Distinct()
                     .ToList();
 
-                // 5. Lấy học phí đúng môn học, học kỳ và sinh viên
-                var feeRepository =
-                    _unitOfWork.GenericRepository<Fee>();
-
-                var fees = await feeRepository
-                    .Query(disabledTracking: false)
-                    .Where(x =>
-                        studentIds.Contains(x.StudentId) &&
-                        x.SubjectId == entity.SubjectId &&
-                        x.SessionId == entity.SessionId)
-                    .OrderBy(x => x.Id)
-                    .ToListAsync();
-
-                // 6. Khóa các Fee theo thứ tự ID
-                foreach (var fee in fees)
-                {
-                    await _unitOfWork.LockFeeAsync(fee.Id);
-                }
+                // 5-6. Khóa Fee theo ID và đọc lại sau khi cổng thanh toán hoàn tất.
+                var fees = await LockClassFees(entity, studentIds);
 
                 // 7. Xử lý học phí
                 foreach (var fee in fees)
@@ -1127,22 +1115,9 @@ namespace SchoolProject.Servies
                 )
                 .ToList();
 
-            bool changed = false;
-
+            // Chỉ tính trạng thái hiển thị. Không ghi dữ liệu từ GET để tránh ghi đè thao tác Admin.
             foreach (var entity in list)
-            {
-                if (SyncClassSessionStatus(entity))
-                {
-                    _unitOfWork
-                        .GenericRepository<ClassSession>()
-                        .Update(entity);
-
-                    changed = true;
-                }
-            }
-
-            if (changed)
-                _unitOfWork.Save();
+                SyncClassSessionStatus(entity);
 
             return list.Select(MapClassSession).ToList();
         }
@@ -1157,6 +1132,12 @@ namespace SchoolProject.Servies
             if (studentList == null || studentList.Count == 0)
                 throw new Exception(
                     "Danh sách sinh viên không được để trống.");
+
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(
+                isolationLevel: System.Data.IsolationLevel.ReadCommitted);
+            await _unitOfWork.LockClassSessionAsync(classSessionId);
+            foreach (var studentId in studentList.Distinct().OrderBy(x => x))
+                await _unitOfWork.LockStudentAsync(studentId);
 
             var classSession =
                 await GetClassSessionEntity(classSessionId);
@@ -1199,7 +1180,7 @@ namespace SchoolProject.Servies
                     .GenericRepository<Student>()
                     .GetByIdAsync(x => x.Id == studentId);
 
-                if (student == null)
+                if (student == null || student.IsDeleted || student.Status != StudentStatus.Studying)
                     throw new Exception(
                         $"Không tìm thấy sinh viên ID = {studentId}.");
 
@@ -1216,9 +1197,9 @@ namespace SchoolProject.Servies
                     throw new Exception(
                         $"Sinh viên ID = {studentId} chưa đăng ký môn học này.");
 
-                if (enroll.Status == EnrollStatus.Dropped)
+                if (enroll.Status != EnrollStatus.Registered)
                     throw new Exception(
-                        $"Sinh viên ID = {studentId} đã hủy đăng ký môn học.");
+                        $"Sinh viên ID = {studentId} không có đăng ký đang chờ xử lý.");
 
                 if (enroll.ClassSessionId == classSessionId)
                     continue;
@@ -1227,6 +1208,10 @@ namespace SchoolProject.Servies
                     throw new Exception(
                         $"Sinh viên ID = {studentId} đã được xếp vào lớp khác.");
 
+                if (!await _unitOfWork.GenericRepository<Fee>().ExistsAsync(f =>
+                    f.StudentId == studentId && f.SubjectId == classSession.SubjectId &&
+                    f.SessionId == classSession.SessionId && f.Status == "Unpaid" && f.FundsStatus == "NotReceived"))
+                    throw new Exception($"Sinh viên {studentId} chưa có học phí hợp lệ hoặc đã phát sinh giao dịch.");
                 enrollsToAdd.Add(enroll);
             }
 
@@ -1262,7 +1247,9 @@ namespace SchoolProject.Servies
                 .GenericRepository<ClassSession>()
                 .Update(classSession);
 
-            _unitOfWork.Save();
+            _audit.Record($"Xếp {enrollsToAdd.Count} sinh viên vào lớp {classSessionId}.");
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
 
             return enrollsToAdd.Count;
         }

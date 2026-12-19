@@ -23,6 +23,8 @@ namespace SchoolProject.Servies
 
         Task<FeeViewModel> ConfirmCash(int id, ConfirmCashFeeViewModel vm);
 
+        Task<FeeViewModel> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm);
+
         Task<bool> DeleteFee(
             int id);
 

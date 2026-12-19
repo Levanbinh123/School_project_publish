@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -35,10 +35,12 @@ namespace SchoolProject.Repositories
 
         // Bắt đầu Transaction
         public async Task<IDbContextTransaction> BeginTransactionAsync(
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            System.Data.IsolationLevel? isolationLevel = null)
         {
-            return await _context.Database.BeginTransactionAsync(
-                cancellationToken);
+            return isolationLevel.HasValue
+                ? await _context.Database.BeginTransactionAsync(isolationLevel.Value, cancellationToken)
+                : await _context.Database.BeginTransactionAsync(cancellationToken);
         }
 
         // Khóa hàng bằng SELECT ... FOR UPDATE (tên bảng cố định, giá trị được tham số hóa)

@@ -1,4 +1,4 @@
-﻿
+
 namespace SchoolProject.ViewModels
 {
     public class AdminDashboardViewModel
@@ -74,6 +74,10 @@ namespace SchoolProject.ViewModels
         public decimal TotalHeldAmount { get; set; }
 
         public decimal TotalTransferredAmount { get; set; }
+        public decimal TotalTransferPendingAmount { get; set; }
+        public decimal TotalUnpaidAmount { get; set; }
+        public decimal TotalRefundPendingAmount { get; set; }
+        public decimal TotalRefundedAmount { get; set; }
 
 
         // ================================

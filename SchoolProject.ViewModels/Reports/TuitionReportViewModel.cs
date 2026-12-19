@@ -1,4 +1,4 @@
-﻿
+
 namespace SchoolProject.ViewModels
 {
     // ============================================================
@@ -110,5 +110,11 @@ namespace SchoolProject.ViewModels
         public decimal TotalHeldAmount { get; set; }
 
         public decimal TotalTransferredAmount { get; set; }
+        public decimal TotalLateFee { get; set; }
+        public int PendingFees { get; set; }
+        public decimal TotalOverdueAmount { get; set; }
+        public decimal TotalTransferPendingAmount { get; set; }
+        public decimal TotalRefundPendingAmount { get; set; }
+        public decimal TotalRefundedAmount { get; set; }
     }
 }

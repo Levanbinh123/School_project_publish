@@ -1,4 +1,4 @@
-﻿namespace SchoolProject.Models
+namespace SchoolProject.Models
 {
     public class Fee
     {
@@ -39,6 +39,7 @@
         public DateTime? PaidAt { get; set; }
 
         public DateTime? TransferredAt { get; set; }
+        public string? SettlementReference { get; set; }
 
         public DateTime? RefundedAt { get; set; }
 
