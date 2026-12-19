@@ -22,6 +22,17 @@ namespace SchoolProject.Repositories.Migrations
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
 
+            modelBuilder.Entity("SchoolProject.Models.FeeSettlementEvidence", b =>
+                {
+                    b.Property<int>("FeeId").HasColumnType("int");
+                    b.Property<string>("FileName").IsRequired().HasMaxLength(150).HasColumnType("varchar(150)");
+                    b.Property<string>("ContentType").IsRequired().HasMaxLength(80).HasColumnType("varchar(80)");
+                    b.Property<int>("SizeBytes").HasColumnType("int");
+                    b.Property<byte[]>("Data").IsRequired().HasColumnType("mediumblob");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("datetime(6)");
+                    b.HasKey("FeeId");
+                    b.ToTable("FeeSettlementEvidences");
+                });
             modelBuilder.Entity("SchoolProject.Models.Faculty", b =>
                 {
                     b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
@@ -1909,6 +1920,12 @@ namespace SchoolProject.Repositories.Migrations
             modelBuilder.Entity("SchoolProject.Models.Department", b =>
                 {
                     b.HasOne("SchoolProject.Models.Faculty", null).WithMany().HasForeignKey("FacultyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+            modelBuilder.Entity("SchoolProject.Models.FeeSettlementEvidence", b =>
+                {
+                    b.HasOne("SchoolProject.Models.Fee", null).WithOne()
+                        .HasForeignKey("SchoolProject.Models.FeeSettlementEvidence", "FeeId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 #pragma warning restore 612, 618
         }

@@ -37,6 +37,7 @@ namespace SchoolProject.Repositories
         public DbSet<Assignment> Assignments { get; set; }
         public DbSet<Submission> Submissions { get; set; }
         public DbSet<Fee> Fees { get; set; }
+        public DbSet<FeeSettlementEvidence> FeeSettlementEvidences { get; set; }
         public DbSet<Schedule> Schedules { get; set; }
         public DbSet<Notification> Notifications { get; set; }
         public DbSet<Class> Classes { get; set; }
@@ -54,6 +55,16 @@ namespace SchoolProject.Repositories
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<FeeSettlementEvidence>(entity =>
+            {
+                entity.HasKey(x => x.FeeId);
+                entity.Property(x => x.FeeId).ValueGeneratedNever();
+                entity.Property(x => x.FileName).HasMaxLength(150).IsRequired();
+                entity.Property(x => x.ContentType).HasMaxLength(80).IsRequired();
+                entity.Property(x => x.Data).HasColumnType("mediumblob").IsRequired();
+                entity.HasOne<Fee>().WithOne().HasForeignKey<FeeSettlementEvidence>(x => x.FeeId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
             builder.Entity<Fee>().Property(x => x.SettlementReference).HasMaxLength(80);
             builder.Entity<Faculty>().Property(x => x.Name).HasMaxLength(150).IsRequired();
             builder.Entity<Faculty>().HasIndex(x => x.Name).IsUnique();

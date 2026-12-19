@@ -1,4 +1,6 @@
 # Phiên bản hoàn thiện nghiệp vụ – 3 vai trò
+
+**Cập nhật mới:** Xem HUONG_DAN_DOI_SOAT_CHUNG_TU.md. Khi xác nhận đối soát mới phải có tệp chứng từ và migration AddFeeSettlementEvidence. Hướng dẫn confirm-settlement bản dưới đây đã được thay bằng multipart/form-data.
 Ngày: 19/12/2026. Cặp BE và FE phải được cập nhật cùng nhau.
 
 ## 1. Phạm vi

@@ -142,13 +142,41 @@ namespace SchoolProject.Web.Area.Admin.Controller
             }
         }
 
-        [HttpPost("{id:int}/confirm-settlement")]
-        public async Task<IActionResult> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm)
+        [HttpGet("{id:int}/settlement-review")]
+        public async Task<IActionResult> SettlementReview(int id)
         {
+            var result = await _feeService.GetSettlementReview(id);
+            Response.Headers["Cache-Control"] = "no-store";
+            return result == null ? NotFound(new { message = "Không tìm thấy học phí." }) : Ok(result);
+        }
+
+        [HttpGet("{id:int}/settlement-evidence")]
+        public async Task<IActionResult> SettlementEvidence(int id)
+        {
+            var file = await _feeService.GetSettlementEvidence(id);
+            if (file == null) return NotFound(new { message = "Chưa có chứng từ đính kèm." });
+            Response.Headers["Cache-Control"] = "no-store";
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            // Always an authenticated download, not an inline/public document.
+            return File(file.Data, "application/octet-stream", file.FileName);
+        }
+
+        [HttpPost("{id:int}/confirm-settlement")]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(2 * 1024 * 1024 + 65536)]
+        [RequestFormLimits(MultipartBodyLengthLimit = 2 * 1024 * 1024 + 65536)]
+        public async Task<IActionResult> ConfirmSettlement(int id, [FromForm] ConfirmCashFeeViewModel vm,
+            [FromForm] IFormFile? evidence, CancellationToken cancellationToken)
+        {
+            if (evidence == null || evidence.Length <= 0 ||
+                evidence.Length > SchoolProject.Utilities.SettlementEvidencePolicy.MaxBytes)
+                return BadRequest(new { message = "Đính kèm chứng từ PNG, JPG hoặc PDF tối đa 2 MB." });
+            using var stream = new MemoryStream((int)evidence.Length);
+            await evidence.CopyToAsync(stream, cancellationToken);
             try
             {
-                var result = await _feeService.ConfirmSettlement(id, vm);
-                return Ok(new { message = "Đã xác nhận đối soát khoản thu.", data = result });
+                var result = await _feeService.ConfirmSettlement(id, vm, evidence.FileName, stream.ToArray());
+                return Ok(new { message = "Đã xác nhận đối soát khoản thu và lưu chứng từ.", data = result });
             }
             catch (FeeOperationException ex)
             {

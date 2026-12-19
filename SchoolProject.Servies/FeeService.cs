@@ -389,12 +389,65 @@ namespace SchoolProject.Servies
             return new FeeViewModel(fee);
         }
 
+        public async Task<SettlementReviewViewModel?> GetSettlementReview(int id)
+        {
+            // Same snapshot for fee eligibility, records and attachment metadata.
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
+            var feeView = await GetFeeById(id);
+            if (feeView == null) return null;
+            var fee = await _unitOfWork.GenericRepository<Fee>().GetByIdAsync(f => f.Id == id);
+            if (fee == null) return null;
+            var (sepay, vnpay) = await LoadSettlementPayments(id);
+            var check = SchoolProject.Utilities.SettlementReviewPolicy.Review(fee, sepay, vnpay);
+            var rows = sepay.Select(p => new SettlementTransactionViewModel(p.Id, "SEPAY", p.PaymentMethod,
+                p.StudentId, p.OrderInvoiceNumber, p.SePayOrderId, p.TransactionId, p.Amount, p.Status, p.CreatedAt,
+                p.PaidAt, p.RefundedAt, p.RefundTransactionNo))
+                .Concat(vnpay.Select(p => new SettlementTransactionViewModel(p.Id, "VNPAY", p.BankCode,
+                    p.StudentId, p.TxnRef, null, p.TransactionNo, p.Amount, p.Status, p.CreatedAt,
+                    p.PaidAt, p.RefundedAt, p.RefundTransactionNo))).ToList();
+            if (fee.PaymentMethod == "CASH" && fee.PaidAt.HasValue)
+                rows.Add(new SettlementTransactionViewModel(fee.Id, "CASH", "CASH", fee.StudentId, null, null,
+                    fee.TransactionId, fee.TotalAmount,
+                    fee.FundsStatus is "RefundPending" or "Refunded" ? fee.FundsStatus : fee.Status,
+                    fee.PaidAt.Value, fee.PaidAt, fee.RefundedAt, null));
+            var file = await _unitOfWork.GenericRepository<FeeSettlementEvidence>().Query()
+                .Where(e => e.FeeId == id)
+                .Select(e => new SettlementEvidenceViewModel(e.FileName, e.ContentType, e.SizeBytes, e.CreatedAt))
+                .SingleOrDefaultAsync();
+            var block = !feeView.CanConfirmSettlement
+                ? "Chỉ đối soát khoản đã thu hợp lệ của lớp đã xác nhận và chưa đối soát."
+                : check.BlockReason;
+            var result = new SettlementReviewViewModel
+            {
+                Fee = feeView, RecordedAmount = check.RecordedAmount,
+                CanConfirm = feeView.CanConfirmSettlement && check.BlockReason == null && file == null,
+                BlockReason = file != null ? "Khoản thu đã có chứng từ đối soát." : block,
+                Transactions = rows.OrderByDescending(x => x.CreatedAt).ToList(), Evidence = file
+            };
+            await transaction.CommitAsync();
+            return result;
+        }
+
+        public Task<FeeSettlementEvidence?> GetSettlementEvidence(int id) =>
+            _unitOfWork.GenericRepository<FeeSettlementEvidence>().Query()
+                .SingleOrDefaultAsync(e => e.FeeId == id);
+
+        private async Task<(List<SePayPayment>, List<VnPayPayment>)> LoadSettlementPayments(int id)
+        {
+            var sp = await _unitOfWork.GenericRepository<SePayPayment>().Query().Where(p => p.FeeId == id).ToListAsync();
+            var vp = await _unitOfWork.GenericRepository<VnPayPayment>().Query().Where(p => p.FeeId == id).ToListAsync();
+            return (sp, vp);
+        }
+
         // Admin records evidence of externally completed settlement; never sends money.
-        public async Task<FeeViewModel> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm)
+        public async Task<FeeViewModel> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm, string fileName, byte[] attachment)
         {
             var reference = vm.Reference?.Trim() ?? "";
             if (reference.Length == 0 || reference.Length > 80 || reference.Any(char.IsControl))
                 throw new FeeOperationException("Nhập mã chứng từ đối soát (tối đa 80 ký tự).");
+            var checkedFile = SchoolProject.Utilities.SettlementEvidencePolicy.Check(fileName, attachment);
+            if (checkedFile == null)
+                throw new FeeOperationException("Chứng từ bắt buộc là PNG, JPG/JPEG hoặc PDF tối đa 2 MB, đúng định dạng tệp.");
             var snapshot = await _unitOfWork.GenericRepository<Fee>().GetByIdAsync(f => f.Id == id);
             if (snapshot == null) throw new KeyNotFoundException("Không tìm thấy học phí.");
             var classIds = await _unitOfWork.GenericRepository<Enroll>().Query()
@@ -418,20 +471,21 @@ namespace SchoolProject.Servies
                 (e.ClassSession.Status == ClassSessionStatus.Confirmed || e.ClassSession.Status == ClassSessionStatus.InProgress ||
                  e.ClassSession.Status == ClassSessionStatus.Completed));
             if (!valid) throw new FeeOperationException("Lớp không còn đủ điều kiện đối soát.");
-            bool evidence = fee.PaymentMethod switch
+            var (sepay, vnpay) = await LoadSettlementPayments(id);
+            var review = SchoolProject.Utilities.SettlementReviewPolicy.Review(fee, sepay, vnpay);
+            if (review.BlockReason != null)
+                throw new FeeOperationException(review.BlockReason);
+            if (await _unitOfWork.GenericRepository<FeeSettlementEvidence>().ExistsAsync(x => x.FeeId == id))
+                throw new FeeOperationException("Khoản thu đã có chứng từ đối soát.");
+            _unitOfWork.GenericRepository<FeeSettlementEvidence>().Add(new FeeSettlementEvidence
             {
-                "CASH" => true, // phiếu thu đã được lưu khi Admin xác nhận tiền mặt
-                "SEPAY" => await _unitOfWork.GenericRepository<SePayPayment>().Query().AnyAsync(p =>
-                    p.FeeId == id && p.Status == "Paid" && p.TransactionId == fee.TransactionId && p.Amount == fee.TotalAmount),
-                "VNPAY" => await _unitOfWork.GenericRepository<VnPayPayment>().Query().AnyAsync(p =>
-                    p.FeeId == id && p.Status == "Paid" && p.TransactionNo == fee.TransactionId && p.Amount == fee.TotalAmount),
-                _ => false
-            };
-            if (!evidence) throw new FeeOperationException("Không tìm thấy chứng từ thanh toán hợp lệ; cần kiểm tra giao dịch.");
+                FeeId = id, FileName = checkedFile.FileName, ContentType = checkedFile.ContentType,
+                SizeBytes = attachment.Length, Data = attachment, CreatedAt = DateTime.Now
+            });
             fee.FundsStatus = "Transferred";
             fee.TransferredAt = DateTime.Now;
             fee.SettlementReference = reference;
-            _audit.Record($"Đối soát học phí: fee={id}; amount={vm.Amount}; reference={reference}; method={fee.PaymentMethod}");
+            _audit.Record($"Đối soát học phí: fee={id}; amount={vm.Amount}; reference={reference}; method={fee.PaymentMethod}; evidence={checkedFile.FileName}; bytes={attachment.Length}");
             await _unitOfWork.SaveAsync();
             await transaction.CommitAsync();
             return new FeeViewModel(fee) { SettlementReference = fee.SettlementReference };
