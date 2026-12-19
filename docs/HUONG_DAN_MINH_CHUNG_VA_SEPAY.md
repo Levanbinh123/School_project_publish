@@ -29,7 +29,7 @@ $env:SePay__CheckoutUrl = "https://pay-sandbox.sepay.vn/v1/checkout/init"
 
 Nếu đã cấu hình 3 giá trị đúng thì không cần thay gì. Production dùng bộ merchant Production và URL Checkout https://pay.sepay.vn/v1/checkout/init. Backend tự ánh xạ host API đúng từ CheckoutUrl và chỉ cho phép host chính thức, dùng HTTPS Basic Auth, không theo redirect, timeout tối đa 12 giây. Không phải API tạo/chuyển tiền. Không cần token API giao dịch ngân hàng riêng cho tính năng này. Sandbox có dữ liệu giả lập, không nhận tiền thật.
 
-Admin mở khai báo giao dịch SePay trong màn hình Kiểm tra giao dịch > mở giao dịch cụ thể > Đối chiếu trực tiếp SePay. So sánh các cột Nội bộ / SePay: mã hóa đơn, mã đơn, mã giao dịch, số tiền, trạng thái, ngày giao dịch và môi trường. Nếu chưa có mã đơn (IPN chưa tới), tìm theo mã hóa đơn nội bộ và chỉ chấp nhận duy nhất một kết quả chính xác trên danh sách đầy đủ, sau đó lấy chi tiết đơn.
+Admin mở khai báo giao dịch SePay trong màn hình Kiểm tra giao dịch > mở giao dịch cụ thể > Đối chiếu trực tiếp SePay. So sánh các cột Nội bộ / SePay: mã hóa đơn, mã đơn, mã giao dịch, số tiền, trạng thái, ngày giao dịch và môi trường. Nếu chưa có mã đơn hoặc API chi tiết trả HTTP 404, tìm lại theo mã hóa đơn nội bộ và chỉ chấp nhận duy nhất một kết quả chính xác trên danh sách đã kiểm tra đầy đủ, sau đó lấy chi tiết đơn. Xem HUONG_DAN_TRA_CUU_SEPAY_404.md về giới hạn và yêu cầu khớp chính xác mã giao dịch IPN khi mã đơn khác nhau.
 
 | Kết quả | Ý nghĩa và thao tác |
 |---|---|

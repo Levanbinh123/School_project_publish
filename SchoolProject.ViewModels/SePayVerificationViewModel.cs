@@ -9,6 +9,7 @@ public record SePayVerificationViewModel
     public DateTime CheckedAtUtc { get; init; } = DateTime.UtcNow;
     public string Status { get; init; } = "Unavailable";
     public string Message { get; init; } = "";
+    public string? LookupMethod { get; init; }
     public string LocalInvoice { get; init; } = "";
     public string? LocalOrderId { get; init; }
     public string? LocalTransactionReference { get; init; }

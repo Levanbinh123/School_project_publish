@@ -83,40 +83,89 @@ public sealed class SePayVerificationService(HttpClient http, IUnitOfWork uow, I
             }
             return JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
         }
+        async Task<SePayVerificationViewModel> ReadDetail(string orderId, bool recoveredAfter404)
+        {
+            using var detail = await Fetch("/v1/order/detail/" + Uri.EscapeDataString(orderId));
+            if (!detail.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                return result with { Status = recoveredAfter404 ? "ReviewRequired" : "Inconclusive",
+                    Message = "SePay trả dữ liệu chi tiết không hợp lệ." };
+            var check = SePayGatewayReviewPolicy.Compare(fee, payment, endpoint.Value.Environment,
+                orderId, data, recoveredAfter404) with { LookupMethod = result.LookupMethod };
+            return recoveredAfter404 && check.RemoteOrderId == payment.SePayOrderId
+                ? check with { Message = "Đã tìm lại theo mã hóa đơn. " + check.Message } : check;
+        }
         try
         {
+            bool recoveredAfter404 = false;
             var orderId = payment.SePayOrderId;
-            if (string.IsNullOrWhiteSpace(orderId))
+            if (!string.IsNullOrWhiteSpace(orderId))
             {
-                // Before an IPN arrives local SePayOrderId is usually null. Search by exact local invoice,
-                // then fetch the detail. Do not accept a fuzzy result or an ambiguous page.
-                if (string.IsNullOrWhiteSpace(payment.OrderInvoiceNumber) || payment.OrderInvoiceNumber.Length > 200)
-                    return result with { Status = "Inconclusive", Message = "Không có mã hóa đơn nội bộ hợp lệ để tra cứu." };
-                using var list = await Fetch("/v1/order?per_page=50&page=1&q=" + Uri.EscapeDataString(payment.OrderInvoiceNumber));
-                var root = list.RootElement;
-                if (!root.TryGetProperty("data", out var orders) || orders.ValueKind != JsonValueKind.Array ||
-                    !root.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object ||
-                    !meta.TryGetProperty("has_more", out var more) || more.ValueKind != JsonValueKind.False)
-                    return result with { Status = "Inconclusive", Message = "Danh sách đơn chưa đầy đủ hoặc phản hồi không hợp lệ." };
-                var matches = orders.EnumerateArray().Where(o =>
-                    SePayGatewayReviewPolicy.Text(o, "order_invoice_number") == payment.OrderInvoiceNumber).ToArray();
-                if (matches.Length == 0)
-                    return result with { Status = "NotFound", Message = "Không tìm thấy đơn SePay khớp mã hóa đơn nội bộ." };
-                if (matches.Length != 1)
-                    return result with { Status = "Inconclusive", Message = "Có nhiều đơn cùng mã hóa đơn; cần kiểm tra thủ công." };
-                orderId = SePayGatewayReviewPolicy.Text(matches[0], "order_id");
+                result = result with { LookupMethod = "OrderId" };
+                if (!ValidOrderId(orderId))
+                    return result with { Status = "Inconclusive", Message = "Mã đơn SePay chưa hợp lệ." };
+                try
+                {
+                    // A successful detail response, even a mismatch, is never replaced by a different order.
+                    return await ReadDetail(orderId, false);
+                }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                {
+                    recoveredAfter404 = true;
+                }
             }
-            if (!ValidOrderId(orderId))
-                return result with { Status = "Inconclusive", Message = "Mã đơn SePay chưa hợp lệ." };
-            using var detail = await Fetch("/v1/order/detail/" + Uri.EscapeDataString(orderId!));
-            if (!detail.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-                return result with { Status = "Inconclusive", Message = "SePay trả dữ liệu chi tiết không hợp lệ." };
-            return SePayGatewayReviewPolicy.Compare(fee, payment, endpoint.Value.Environment, orderId!, data);
+
+            // Only on a missing ID or an explicit HTTP 404, look up the exact invoice.
+            // Inspect bounded pages to prove uniqueness, not a fuzzy first hit.
+            result = result with { LookupMethod = recoveredAfter404 ? "InvoiceAfter404" : "Invoice" };
+            if (string.IsNullOrWhiteSpace(payment.OrderInvoiceNumber) || payment.OrderInvoiceNumber.Length > 200 ||
+                payment.OrderInvoiceNumber.Any(char.IsControl))
+                return result with { Status = recoveredAfter404 ? "ReviewRequired" : "Inconclusive",
+                    Message = "Không có mã hóa đơn nội bộ hợp lệ để tra cứu." };
+
+            string? foundOrderId = null;
+            int matchCount = 0;
+            bool complete = false;
+            const int maxPages = 5;
+            for (int page = 1; page <= maxPages; page++)
+            {
+                using var list = await Fetch("/v1/order?per_page=50&page=" + page.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    "&q=" + Uri.EscapeDataString(payment.OrderInvoiceNumber));
+                var root = list.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("data", out var orders) ||
+                    orders.ValueKind != JsonValueKind.Array || !root.TryGetProperty("meta", out var meta) ||
+                    meta.ValueKind != JsonValueKind.Object || !meta.TryGetProperty("has_more", out var more) ||
+                    (more.ValueKind != JsonValueKind.False && more.ValueKind != JsonValueKind.True))
+                    return result with { Status = recoveredAfter404 ? "ReviewRequired" : "Inconclusive",
+                        Message = "Danh sách đơn chưa đầy đủ hoặc phản hồi không hợp lệ." };
+                foreach (var order in orders.EnumerateArray())
+                {
+                    if (SePayGatewayReviewPolicy.Text(order, "order_invoice_number") != payment.OrderInvoiceNumber) continue;
+                    if (++matchCount > 1)
+                        return result with { Status = "ReviewRequired", Message = "Có nhiều đơn cùng mã hóa đơn; không thể xác nhận đối soát." };
+                    foundOrderId = SePayGatewayReviewPolicy.Text(order, "order_id");
+                }
+                if (!more.GetBoolean()) { complete = true; break; }
+            }
+            if (!complete)
+                return result with { Status = "ReviewRequired", Message = "Chưa kiểm tra được toàn bộ danh sách đơn; không thể xác nhận một kết quả duy nhất." };
+            if (matchCount == 0)
+                return result with { Status = "NotFound", Message = recoveredAfter404
+                    ? "SePay không tìm thấy cả mã đơn đã lưu lẫn mã hóa đơn nội bộ trong môi trường này. Kiểm tra Merchant ID và dữ liệu Sandbox/Production."
+                    : "Không tìm thấy đơn SePay khớp mã hóa đơn nội bộ." };
+            if (!ValidOrderId(foundOrderId))
+                return result with { Status = "ReviewRequired", Message = "Tìm thấy hóa đơn nhưng mã đơn SePay chưa hợp lệ." };
+
+            return await ReadDetail(foundOrderId!, recoveredAfter404);
         }
         catch (HttpRequestException ex)
         {
+            if (result.LookupMethod == "InvoiceAfter404" && ex.StatusCode != HttpStatusCode.NotFound)
+                return result with { Status = "ReviewRequired", Message = "Mã đơn đã lưu không tìm thấy; tra cứu lại theo hóa đơn chưa hoàn tất. Kiểm tra SePay và thử lại." };
             return ex.StatusCode switch {
-                HttpStatusCode.NotFound => result with { Status = "NotFound", Message = "SePay không tìm thấy đơn trong môi trường này." },
+                HttpStatusCode.NotFound => result with { Status = "NotFound", Message =
+                    result.LookupMethod == "InvoiceAfter404"
+                    ? "Đã thử tìm theo mã đơn và mã hóa đơn nhưng SePay vẫn báo không tìm thấy. Kiểm tra đúng môi trường và Merchant ID."
+                    : "SePay không tìm thấy đơn trong môi trường này." },
                 HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => result with { Message = "SePay từ chối quyền truy cập. Kiểm tra Merchant ID, Secret Key và môi trường." },
                 HttpStatusCode.TooManyRequests => result with { Message = "SePay giới hạn lượt tra cứu. Chờ rồi thử lại." },
                 _ => result with { Message = "Không truy cập được Cổng thanh toán SePay. Thử lại hoặc kiểm tra thủ công." }
@@ -124,11 +173,13 @@ public sealed class SePayVerificationService(HttpClient http, IUnitOfWork uow, I
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return result with { Message = "SePay phản hồi quá lâu. Thử lại hoặc kiểm tra thủ công." };
+            return result with { Status = result.LookupMethod == "InvoiceAfter404" ? "ReviewRequired" : "Unavailable",
+                Message = "SePay phản hồi quá lâu. Thử lại hoặc kiểm tra thủ công." };
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException)
         {
-            return result with { Status = "Inconclusive", Message = "Dữ liệu SePay chưa đọc được hoặc không đúng định dạng." };
+            return result with { Status = result.LookupMethod == "InvoiceAfter404" ? "ReviewRequired" : "Inconclusive",
+                Message = "Dữ liệu SePay chưa đọc được hoặc không đúng định dạng." };
         }
     }
 }

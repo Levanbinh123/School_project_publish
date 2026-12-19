@@ -510,7 +510,8 @@ namespace SchoolProject.Servies
                     gatewayCheck.LocalTransactionReference != fee.TransactionId ||
                     gatewayCheck.LocalAmount != fee.TotalAmount ||
                     !sepay.Any(p => p.Id == gatewayCheck.PaymentId && p.Status == "Paid" &&
-                        p.TransactionId == fee.TransactionId && p.Amount == fee.TotalAmount))
+                        p.TransactionId == fee.TransactionId && p.Amount == fee.TotalAmount &&
+                        p.OrderInvoiceNumber == gatewayCheck.LocalInvoice && p.SePayOrderId == gatewayCheck.LocalOrderId))
                     throw new FeeOperationException("Khoản thu đã thay đổi sau khi tra cứu SePay; vui lòng tải lại.");
                 if (gatewayCheck.Status is "Mismatch" or "NotPaid" or "NotFound" or "NotRecorded" or "ReviewRequired")
                     throw new FeeOperationException("Chưa thể đối soát: " + gatewayCheck.Message);
@@ -541,7 +542,7 @@ namespace SchoolProject.Servies
                 StatementSnapshotJson = System.Text.Json.JsonSerializer.Serialize(statement)
             });
             var gatewayAudit = gatewayCheck == null ? "none" :
-                $"{gatewayCheck.Status}, {gatewayCheck.Environment}, {gatewayCheck.CheckedAtUtc:O}, payment={gatewayCheck.PaymentId}";
+                $"{gatewayCheck.Status}, {gatewayCheck.Environment}, {gatewayCheck.CheckedAtUtc:O}, payment={gatewayCheck.PaymentId}, lookup={gatewayCheck.LookupMethod ?? "none"}, localOrder={gatewayCheck.LocalOrderId ?? "none"}, remoteOrder={gatewayCheck.RemoteOrderId ?? "none"}";
             await _audit.RecordFeeOperationAsync(id, FeeOperationAudit.Settlement, null,
                 $"Đối soát học phí: fee={id}; code={fee.SettlementCode}; amount={vm.Amount}; reference={fee.SettlementReference ?? "none"}; gatewayReference={fee.SettlementGatewayReference ?? "none"}; method={fee.PaymentMethod}; evidence={checkedFile.FileName}; bytes={attachment.Length}; gatewayCheck={gatewayAudit}");
             await _unitOfWork.SaveAsync();

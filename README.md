@@ -653,3 +653,5 @@ Docker Compose
 - [Mã phiếu đối soát tự động](docs/HUONG_DAN_MA_DOI_SOAT_TU_DONG.md)
 
 - [Phiếu đối soát học phí PDF A4](docs/HUONG_DAN_PHIEU_DOI_SOAT_PDF.md)
+
+- [Tra cứu lại SePay khi HTTP 404](docs/HUONG_DAN_TRA_CUU_SEPAY_404.md)
