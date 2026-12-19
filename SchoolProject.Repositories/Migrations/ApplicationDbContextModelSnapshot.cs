@@ -22,6 +22,34 @@ namespace SchoolProject.Repositories.Migrations
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
 
+            modelBuilder.Entity("SchoolProject.Models.SchoolEmailNotification", b =>
+                {
+                    b.Property<string>("Id").ValueGeneratedNever().HasMaxLength(32).HasColumnType("varchar(32)");
+                    b.Property<string>("EventKey").IsRequired().HasMaxLength(120).HasColumnType("varchar(120)");
+                    b.Property<string>("EventType").IsRequired().HasMaxLength(32).HasColumnType("varchar(32)");
+                    b.Property<int?>("ClassSessionId").HasColumnType("int");
+                    b.Property<int?>("FeeId").HasColumnType("int");
+                    b.Property<string>("RecipientKind").IsRequired().HasMaxLength(16).HasColumnType("varchar(16)");
+                    b.Property<int>("RecipientId").HasColumnType("int");
+                    b.Property<string>("RecipientUserId").HasMaxLength(255).HasColumnType("varchar(255)");
+                    b.Property<string>("RecipientName").IsRequired().HasMaxLength(256).HasColumnType("varchar(256)");
+                    b.Property<string>("RecipientEmail").HasMaxLength(254).HasColumnType("varchar(254)");
+                    b.Property<string>("Subject").IsRequired().HasMaxLength(220).HasColumnType("varchar(220)");
+                    b.Property<string>("Body").IsRequired().HasColumnType("longtext");
+                    b.Property<string>("Status").IsRequired().HasMaxLength(20).HasColumnType("varchar(20)");
+                    b.Property<int>("Attempts").HasColumnType("int");
+                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("datetime(6)");
+                    b.Property<DateTime?>("LastAttemptAtUtc").HasColumnType("datetime(6)");
+                    b.Property<DateTime?>("SentAtUtc").HasColumnType("datetime(6)");
+                    b.Property<string>("ProviderId").HasMaxLength(100).HasColumnType("varchar(100)");
+                    b.Property<string>("Error").HasMaxLength(300).HasColumnType("varchar(300)");
+                    b.HasKey("Id");
+                    b.HasIndex("EventKey").IsUnique();
+                    b.HasIndex("Status", "CreatedAtUtc");
+                    b.HasIndex("ClassSessionId");
+                    b.HasIndex("EventType", "CreatedAtUtc");
+                    b.ToTable("SchoolEmailNotifications");
+                });
             modelBuilder.Entity("SchoolProject.Models.FeeSettlementEvidence", b =>
                 {
                     b.Property<int>("FeeId").HasColumnType("int");
@@ -216,6 +244,11 @@ namespace SchoolProject.Repositories.Migrations
 
             modelBuilder.Entity("ClassSession", b =>
                 {
+                    b.Property<string>("CancellationReason").HasMaxLength(500).HasColumnType("varchar(500)");
+                    b.Property<DateTime?>("CancelledAtUtc").HasColumnType("datetime(6)");
+                    b.Property<string>("CancelledByUserId").HasMaxLength(255).HasColumnType("varchar(255)");
+                    b.Property<string>("CancelledByName").HasMaxLength(256).HasColumnType("varchar(256)");
+
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int");

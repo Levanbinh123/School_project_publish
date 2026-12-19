@@ -655,3 +655,7 @@ Docker Compose
 - [Phiếu đối soát học phí PDF A4](docs/HUONG_DAN_PHIEU_DOI_SOAT_PDF.md)
 
 - [Tra cứu lại SePay khi HTTP 404](docs/HUONG_DAN_TRA_CUU_SEPAY_404.md)
+
+
+## Email hủy lớp và xác nhận hoàn tiền
+Xem [hướng dẫn cấu hình và demo](docs/HUONG_DAN_EMAIL_HUY_LOP.md).

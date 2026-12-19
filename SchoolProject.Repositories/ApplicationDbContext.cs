@@ -40,6 +40,7 @@ namespace SchoolProject.Repositories
         public DbSet<FeeSettlementEvidence> FeeSettlementEvidences { get; set; }
         public DbSet<StudentPaymentEvidence> StudentPaymentEvidences { get; set; }
         public DbSet<Schedule> Schedules { get; set; }
+        public DbSet<SchoolEmailNotification> SchoolEmailNotifications { get; set; }
         public DbSet<Notification> Notifications { get; set; }
         public DbSet<Class> Classes { get; set; }
         public DbSet<ClassSession> ClassSessions { get; set; }
@@ -56,6 +57,32 @@ namespace SchoolProject.Repositories
         protected override void OnModelCreating(ModelBuilder builder)
         {
             base.OnModelCreating(builder);
+            builder.Entity<ClassSession>(e =>
+            {
+                e.Property(x => x.CancellationReason).HasMaxLength(500);
+                e.Property(x => x.CancelledByUserId).HasMaxLength(255);
+                e.Property(x => x.CancelledByName).HasMaxLength(256);
+            });
+            builder.Entity<SchoolEmailNotification>(e =>
+            {
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Id).HasMaxLength(32).ValueGeneratedNever();
+                e.Property(x => x.EventKey).HasMaxLength(120).IsRequired();
+                e.HasIndex(x => x.EventKey).IsUnique();
+                e.Property(x => x.EventType).HasMaxLength(32).IsRequired();
+                e.Property(x => x.RecipientKind).HasMaxLength(16).IsRequired();
+                e.Property(x => x.RecipientUserId).HasMaxLength(255);
+                e.Property(x => x.RecipientName).HasMaxLength(256).IsRequired();
+                e.Property(x => x.RecipientEmail).HasMaxLength(254);
+                e.Property(x => x.Subject).HasMaxLength(220).IsRequired();
+                e.Property(x => x.Body).HasColumnType("longtext").IsRequired();
+                e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                e.Property(x => x.ProviderId).HasMaxLength(100);
+                e.Property(x => x.Error).HasMaxLength(300);
+                e.HasIndex(x => new { x.Status, x.CreatedAtUtc });
+                e.HasIndex(x => x.ClassSessionId);
+                e.HasIndex(x => new { x.EventType, x.CreatedAtUtc });
+            });
             builder.Entity<FeeSettlementEvidence>(entity =>
             {
                 entity.HasKey(x => x.FeeId);

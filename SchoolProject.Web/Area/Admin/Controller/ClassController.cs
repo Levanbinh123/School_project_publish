@@ -1,5 +1,6 @@
-﻿
+
 using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using SchoolProject.Servies;
 using SchoolProject.ViewModels;
@@ -280,17 +281,27 @@ namespace SchoolProject.Web.Area.Admin.Controller
             }
         }
 
+        [HttpGet("session/{id:int}/cancel-preview")]
+        public async Task<IActionResult> CancellationPreview(int id)
+        {
+            try { return Ok(await _classService.GetCancellationPreview(id)); }
+            catch (FeeOperationException ex) { return Conflict(new { message = ex.Message }); }
+        }
+
         // POST: api/admin/class/session/1/cancel
         [HttpPost("session/{id:int}/cancel")]
-        public async Task<IActionResult> CancelClassSession(int id)
+        public async Task<IActionResult> CancelClassSession(int id, [FromBody] ClassCancellationRequest request)
         {
             try
             {
-                await _classService.CancelClassSession(id);
-
+                var actorId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (string.IsNullOrWhiteSpace(actorId)) return Forbid();
+                var result = await _classService.CancelClassSession(id, request, actorId);
                 return Ok(new
                 {
-                    message = "Đã hủy lớp học phần thành công."
+                    message = $"Đã hủy lớp. Đã tạo {result.EmailCount} thông báo email; " +
+                        $"{result.MissingEmailCount} thiếu email hợp lệ. Xem trạng thái gửi trong danh sách lớp.",
+                    result
                 });
             }
             catch (FeeOperationException ex)

@@ -11,7 +11,7 @@ namespace SchoolProject.Web.Area.Admin.Controller;
 [ApiController]
 [Route("api/admin/refunds")]
 [Authorize(Roles = "Admin")]
-public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : ControllerBase
+public class RefundController(IUnitOfWork unitOfWork, IAuditService audit, SchoolEmailQueue emailQueue) : ControllerBase
 {
     public sealed class Confirmation
     {
@@ -124,9 +124,10 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
             fee.RefundedAt = DateTime.Now;
             // Original collection receipt stays in TransactionId. Refund reference is retained in AuditLogs.
             await audit.RecordFeeOperationAsync(feeId, FeeOperationAudit.RefundCash, paymentId, $"Hoàn tiền mặt: fee={feeId}; amount={vm.Amount}; reference={reference}");
+            await emailQueue.QueueRefundAsync(fee, provider, paymentId, vm.Amount, reference);
             await unitOfWork.SaveAsync();
             await transaction.CommitAsync();
-            return Ok(new { message = "Đã ghi nhận hoàn tiền mặt.", feeId, paymentId, provider });
+            return Ok(new { message = "Đã ghi nhận hoàn tiền mặt và tạo thông báo email.", feeId, paymentId, provider });
         }
         var sepay = unitOfWork.GenericRepository<SePayPayment>().Query(false).Where(p => p.FeeId == feeId).ToList();
         var vnpay = unitOfWork.GenericRepository<VnPayPayment>().Query(false).Where(p => p.FeeId == feeId).ToList();
@@ -173,6 +174,7 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
             fee.RefundedAt = now;
         }
         await audit.RecordFeeOperationAsync(feeId, FeeOperationAudit.RefundOperation(provider), paymentId, $"Refund confirmed: provider={provider}; fee={feeId}; payment={paymentId}; amount={vm.Amount}; reference={reference}");
+        await emailQueue.QueueRefundAsync(fee, provider, paymentId, vm.Amount, reference);
         try { await unitOfWork.SaveAsync(); }
         catch (DbUpdateException ex) when (ex.InnerException is MySqlConnector.MySqlException { Number: 1062 })
         {
@@ -180,6 +182,6 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
             return Conflict(new { message = "Mã chứng từ hoàn tiền đã được sử dụng hoặc dữ liệu vừa thay đổi. Vui lòng tải lại." });
         }
         await transaction.CommitAsync();
-        return Ok(new { message = "Refund confirmation recorded.", feeId, paymentId, provider });
+        return Ok(new { message = "Đã ghi nhận hoàn tiền và tạo thông báo email.", feeId, paymentId, provider });
     }
 }

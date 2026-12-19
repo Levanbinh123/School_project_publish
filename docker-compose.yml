@@ -38,3 +38,7 @@ services:
       CloudflareR2__AccessKeyId: "${R2_ACCESS_KEY_ID:-}"
       CloudflareR2__SecretAccessKey: "${R2_SECRET_ACCESS_KEY:-}"
       CloudflareR2__BucketName: "${R2_BUCKET:-}"
+
+      # Optional HTTPS email delivery
+      SchoolEmail__ApiKey: "${SchoolEmail__ApiKey:-}"
+      SchoolEmail__From: "${SchoolEmail__From:-}"

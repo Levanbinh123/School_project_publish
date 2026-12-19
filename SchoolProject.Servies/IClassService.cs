@@ -1,4 +1,4 @@
-﻿using SchoolProject.ViewModels;
+using SchoolProject.ViewModels;
 
 namespace SchoolProject.Servies
 {
@@ -52,8 +52,8 @@ namespace SchoolProject.Servies
 
         Task ConfirmClassSession(int id);
 
-        Task CancelClassSession(
-            int id);
+        Task<ClassCancellationPreview> GetCancellationPreview(int id);
+        Task<ClassCancellationResult> CancelClassSession(int id, ClassCancellationRequest request, string actorId);
 
         // =========================
         // EXTEND REGISTRATION

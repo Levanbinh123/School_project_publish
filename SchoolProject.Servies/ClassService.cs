@@ -9,13 +9,15 @@ namespace SchoolProject.Servies
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly IAuditService _audit;
+        private readonly SchoolEmailQueue _emailQueue;
 
         public ClassService(
             IUnitOfWork unitOfWork,
-            IAuditService audit)
+            IAuditService audit, SchoolEmailQueue emailQueue)
         {
             _unitOfWork = unitOfWork;
             _audit = audit;
+            _emailQueue = emailQueue;
         }
 
         // =====================================================
@@ -904,72 +906,74 @@ namespace SchoolProject.Servies
             await transaction.CommitAsync();
         }
 
-        // =====================================================
-        // 18. ADMIN CANCELS CLASS
-        // =====================================================
-
-        // =====================================================
-        // 18. ADMIN CANCELS CLASS
-        // =====================================================
-        public async Task CancelClassSession(int id)
+        // ====================== ADMIN CANCELS CLASS ======================
+        private async Task<ClassSession> LoadCancellationClass(int id)
         {
-            await using var transaction =
-                await _unitOfWork.BeginTransactionAsync(isolationLevel: System.Data.IsolationLevel.ReadCommitted);
+            await _unitOfWork.LockClassSessionAsync(id);
+            var entity = await _unitOfWork.GenericRepository<ClassSession>().GetByIdAsync(
+                x => x.Id == id,
+                include: q => q.Include(x => x.Enrolls).Include(x => x.Class)
+                    .Include(x => x.Subject).Include(x => x.Session),
+                disabledTracking: false);
+            if (entity == null) throw new FeeOperationException("Không tìm thấy lớp học phần.");
+            if (entity.Status == ClassSessionStatus.Cancelled)
+                throw new FeeOperationException("Lớp đã được hủy. Vui lòng tải lại.");
+            if (entity.Status is not (ClassSessionStatus.Planned or ClassSessionStatus.OpenForRegistration
+                or ClassSessionStatus.Full or ClassSessionStatus.RegistrationClosed
+                or ClassSessionStatus.AwaitingPaymentApproval or ClassSessionStatus.PaymentOpen
+                or ClassSessionStatus.PaymentClosed or ClassSessionStatus.Confirmed))
+                throw new FeeOperationException("Không thể hủy lớp đã giảng dạy hoặc đã hoàn thành.");
+            if (entity.Session.Status == SessionStatus.Completed ||
+                (entity.Status == ClassSessionStatus.Confirmed && entity.StartDate <= DateTime.Now))
+                throw new FeeOperationException("Lớp đã đến thời điểm giảng dạy hoặc học kỳ đã kết thúc.");
+            return entity;
+        }
 
+        private static List<Enroll> ActiveEnrolls(ClassSession entity) => entity.Enrolls
+            .Where(x => x.Status is EnrollStatus.Registered or EnrollStatus.Approved).ToList();
+
+        private static ClassCancellationPreview BuildCancellationPreview(ClassSession entity,
+            List<int> studentIds, List<Fee> fees)
+        {
+            var refunds = fees.Where(SchoolEmailQueue.IsRefundPendingAfterCancellation).ToList();
+            return new ClassCancellationPreview(studentIds.Count, refunds.Count,
+                refunds.Sum(x => x.TotalAmount), entity.HomeroomTeacherId.HasValue);
+        }
+
+        public async Task<ClassCancellationPreview> GetCancellationPreview(int id)
+        {
+            await using var tx = await _unitOfWork.BeginTransactionAsync(
+                isolationLevel: System.Data.IsolationLevel.ReadCommitted);
+            var entity = await LoadCancellationClass(id);
+            var ids = ActiveEnrolls(entity).Select(x => x.StudentId).Distinct().ToList();
+            var fees = await LockClassFees(entity, ids);
+            var preview = BuildCancellationPreview(entity, ids, fees);
+            await tx.CommitAsync();
+            return preview;
+        }
+
+        public async Task<ClassCancellationResult> CancelClassSession(int id, ClassCancellationRequest request, string actorId)
+        {
+            var reason = request.Reason?.Trim() ?? "";
+            if (reason.Length < 5 || reason.Length > 500 ||
+                reason.Any(c => char.IsControl(c) && c != '\n' && c != '\r'))
+                throw new FeeOperationException("Nhập lý do hủy hợp lệ từ 5 đến 500 ký tự.");
+            await using var transaction = await _unitOfWork.BeginTransactionAsync(
+                isolationLevel: System.Data.IsolationLevel.ReadCommitted);
             try
             {
-                // 1. Khóa lớp học phần trước khi đọc dữ liệu
-                await _unitOfWork.LockClassSessionAsync(id);
-
-                // 2. Lấy lớp học phần có tracking
-                var entity = await _unitOfWork
-                    .GenericRepository<ClassSession>()
-                    .GetByIdAsync(
-                        x => x.Id == id,
-                        include: query => query
-                            .Include(x => x.Enrolls),
-                        disabledTracking: false);
-
-                if (entity == null)
-                    throw new Exception("Không tìm thấy lớp học phần.");
-
-                if (entity.Status == ClassSessionStatus.Cancelled)
-                    throw new FeeOperationException("Lớp đã được hủy, yêu cầu hoàn tiền đã được xử lý theo quy trình. Vui lòng tải lại.");
-
-                // 3. Chỉ cho phép hủy trước khi bắt đầu giảng dạy
-                var allowedStatuses = new[]
-                {
-            ClassSessionStatus.Planned,
-            ClassSessionStatus.OpenForRegistration,
-            ClassSessionStatus.Full,
-            ClassSessionStatus.RegistrationClosed,
-            ClassSessionStatus.AwaitingPaymentApproval,
-            ClassSessionStatus.PaymentOpen,
-            ClassSessionStatus.PaymentClosed,
-            ClassSessionStatus.Confirmed
-        };
-
-                if (!allowedStatuses.Contains(entity.Status))
-                {
-                    throw new Exception(
-                        $"Không thể hủy lớp ở trạng thái {entity.Status}.");
-                }
-
-                // 4. Lấy các đăng ký còn hoạt động
-                var activeEnrolls = entity.Enrolls
-                    .Where(x =>
-                        x.Status == EnrollStatus.Registered ||
-                        x.Status == EnrollStatus.Approved)
-                    .ToList();
-
-                var studentIds = activeEnrolls
-                    .Select(x => x.StudentId)
-                    .Distinct()
-                    .ToList();
-
-                // 5-6. Khóa Fee theo ID và đọc lại sau khi cổng thanh toán hoàn tất.
+                var entity = await LoadCancellationClass(id);
+                var actor = await _unitOfWork.GenericRepository<ApplicationUser>().Query()
+                    .Where(x => x.Id == actorId).Select(x => new { x.Id, x.FullName, x.UserName }).SingleOrDefaultAsync();
+                if (actor == null) throw new UnauthorizedAccessException("Không tìm thấy Admin thực hiện.");
+                var activeEnrolls = ActiveEnrolls(entity);
+                var studentIds = activeEnrolls.Select(x => x.StudentId).Distinct().ToList();
                 var fees = await LockClassFees(entity, studentIds);
-
+                var preview = BuildCancellationPreview(entity, studentIds, fees);
+                if (preview.StudentCount != request.ExpectedStudents ||
+                    preview.RefundCount != request.ExpectedRefundCount ||
+                    preview.RefundAmount != request.ExpectedRefundAmount)
+                    throw new FeeOperationException("Sĩ số hoặc học phí vừa thay đổi. Xem lại thông tin trước khi hủy.");
                 // 7. Xử lý học phí
                 foreach (var fee in fees)
                 {
@@ -977,12 +981,7 @@ namespace SchoolProject.Servies
                     if (fee.FundsStatus == "Refunded")
                         continue;
 
-                    bool moneyReceived =
-                        fee.Status == "Paid" ||
-                        fee.FundsStatus == "Held" ||
-                        fee.FundsStatus == "TransferPending" ||
-                        fee.FundsStatus == "Transferred" ||
-                        fee.FundsStatus == "RefundPending";
+                    bool moneyReceived = SchoolEmailQueue.IsRefundPendingAfterCancellation(fee);
 
                     if (moneyReceived)
                     {
@@ -1025,6 +1024,14 @@ namespace SchoolProject.Servies
                 // 9. Cập nhật lớp học phần
                 entity.EnrolledCount = 0;
                 entity.Status = ClassSessionStatus.Cancelled;
+                entity.CancellationReason = reason;
+                entity.CancelledAtUtc = DateTime.UtcNow;
+                entity.CancelledByUserId = actor.Id;
+                var actorName = actor.FullName ?? actor.UserName ?? actor.Id;
+                entity.CancelledByName = actorName.Length > 256 ? actorName[..256] : actorName;
+
+                // Queue emails before committing. Never call the external provider inside this transaction.
+                var notifications = await _emailQueue.QueueCancellationAsync(entity, studentIds, fees, reason);
 
                 // 10. Ghi AuditLog
                 int refundPendingCount = fees.Count(
@@ -1033,13 +1040,15 @@ namespace SchoolProject.Servies
                 _audit.Record(
                     $"Hủy lớp học phần ID={entity.Id}. " +
                     $"Số đăng ký được giải phóng: {activeEnrolls.Count}. " +
-                    $"Số học phí chờ hoàn tiền: {refundPendingCount}.");
+                    $"Số học phí chờ hoàn tiền: {refundPendingCount}. Lý do: {reason}.");
 
                 // 11. Lưu dữ liệu
                 await _unitOfWork.SaveAsync();
 
                 // 12. Commit transaction
                 await transaction.CommitAsync();
+                return new ClassCancellationResult(preview.StudentCount, preview.RefundCount,
+                    preview.RefundAmount, notifications.Count, notifications.Count(x => x.Status == "MissingEmail"));
             }
             catch
             {

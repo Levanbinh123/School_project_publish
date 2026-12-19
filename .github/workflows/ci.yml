@@ -26,7 +26,7 @@ jobs:
 
       - name: Chặn commit bí mật vào appsettings
         run: |
-          if grep -RInE '"(Key|HashSecret|SecretKey|IpnSecretKey|AccessKeyId|SecretAccessKey|Password|DefaultConnection)"\s*:\s*"[^"<][^"]{5,}"' \
+          if grep -RInE '"(Key|ApiKey|HashSecret|SecretKey|IpnSecretKey|AccessKeyId|SecretAccessKey|Password|DefaultConnection)"\s*:\s*"[^"<][^"]{5,}"' \
                --include='appsettings.json' --include='appsettings.Production.json' SchoolProject.Web; then
             echo "::error::Phát hiện giá trị giống bí mật trong appsettings. Hãy dùng biến môi trường / user-secrets."
             exit 1

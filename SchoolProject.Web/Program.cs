@@ -341,6 +341,10 @@ builder.Services.AddScoped<IStudentService, StudentService>();
 builder.Services.AddScoped<ISessionService, SessionService>();
 //builder.Services.AddScoped<IGradeService, GradeService>();
 builder.Services.AddScoped<ITeacherService, TeacherService>();
+builder.Services.AddScoped<SchoolEmailQueue>();
+builder.Services.AddHttpClient<SchoolProject.Web.Services.SchoolEmailDelivery>(client =>
+    client.Timeout = TimeSpan.FromSeconds(25));
+builder.Services.AddHostedService<SchoolProject.Web.Services.SchoolEmailWorker>();
 builder.Services.AddScoped<IClassService, ClassService>();
 builder.Services.AddScoped<IAuthService,AuthService>();
 builder.Services.AddScoped<ISubjectService, SubjectService>();

@@ -1,4 +1,4 @@
-﻿using SchoolProject.Models;
+using SchoolProject.Models;
 
 public class ClassSession
 {
@@ -40,6 +40,10 @@ public class ClassSession
 
     // Thời điểm kết thúc thanh toán
     public DateTime? PaymentEndDate { get; set; }
+    public string? CancellationReason { get; set; }
+    public DateTime? CancelledAtUtc { get; set; }
+    public string? CancelledByUserId { get; set; }
+    public string? CancelledByName { get; set; }
     public GradeConfiguration? GradeConfiguration { get; set; }
 }
 public enum ClassSessionStatus
