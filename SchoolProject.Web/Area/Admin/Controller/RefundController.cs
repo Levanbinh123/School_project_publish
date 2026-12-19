@@ -9,8 +9,8 @@ using SchoolProject.Servies;
 namespace SchoolProject.Web.Area.Admin.Controller;
 
 [ApiController]
-[Route("api/accountant/refunds")]
-[Authorize(Roles = "Accountant")]
+[Route("api/admin/refunds")]
+[Authorize(Roles = "Admin")]
 public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : ControllerBase
 {
     public sealed class Confirmation
@@ -29,7 +29,11 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
         var vnpay = unitOfWork.GenericRepository<VnPayPayment>()
             .Query().Where(p => p.Status == "RefundPending")
             .Select(p => new { p.Id, p.FeeId, p.StudentId, p.Amount, p.PaidAt, Reference = p.TransactionNo }).ToList();
-        return Ok(new { sepay, vnpay });
+        var cash = unitOfWork.GenericRepository<Fee>().Query()
+            .Where(f => f.PaymentMethod == "CASH" && f.FundsStatus == "RefundPending" && f.PaidAt != null)
+            .Select(f => new { f.Id, FeeId = f.Id, f.StudentId, Amount = f.TotalAmount,
+                f.PaidAt, Reference = f.TransactionId }).ToList();
+        return Ok(new { sepay, vnpay, cash });
     }
 
     [HttpGet("history")]
@@ -50,6 +54,28 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
                 .OrderByDescending(p => p.RefundedAt).ThenByDescending(p => p.Id)
                 .Skip(skip).Take(pageSize)
                 .Select(p => new { p.Id, p.FeeId, p.StudentId, p.Amount, p.PaidAt, p.RefundedAt, p.Status, Reference = p.TransactionNo, p.RefundTransactionNo }).ToList());
+        if (provider == "cash")
+        {
+            var rows = unitOfWork.GenericRepository<Fee>().Query()
+                .Where(f => f.PaymentMethod == "CASH" && f.FundsStatus == "Refunded")
+                .OrderByDescending(f => f.RefundedAt).ThenByDescending(f => f.Id)
+                .Skip(skip).Take(pageSize)
+                .Select(f => new { f.Id, FeeId = f.Id, f.StudentId, Amount = f.TotalAmount,
+                    f.PaidAt, f.RefundedAt, Status = "Refunded", Reference = f.TransactionId }).ToList();
+            return Ok(rows.Select(row =>
+            {
+                var prefix = $"Hoàn tiền mặt: fee={row.Id};";
+                var action = unitOfWork.GenericRepository<AuditLog>().Query()
+                    .Where(a => a.Action.StartsWith(prefix))
+                    .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
+                    .Select(a => a.Action).FirstOrDefault();
+                const string marker = "; reference=";
+                var index = action?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
+                return new { row.Id, row.FeeId, row.StudentId, row.Amount, row.PaidAt,
+                    row.RefundedAt, row.Status, row.Reference,
+                    RefundTransactionNo = index < 0 ? null : action![(index + marker.Length)..] };
+            }).ToList());
+        }
         return BadRequest(new { message = "Invalid provider." });
     }
 
@@ -59,7 +85,7 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
     {
         provider = provider.ToLowerInvariant();
         var reference = vm.Reference.Trim();
-        if ((provider != "sepay" && provider != "vnpay") || feeId <= 0 || paymentId <= 0 ||
+        if ((provider != "sepay" && provider != "vnpay" && provider != "cash") || feeId <= 0 || paymentId <= 0 ||
             vm.Amount <= 0 || string.IsNullOrWhiteSpace(reference) || reference.Any(char.IsControl))
             return BadRequest(new { message = "Invalid refund confirmation." });
 
@@ -67,6 +93,20 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
         await unitOfWork.LockFeeAsync(feeId);
         var fee = await unitOfWork.GenericRepository<Fee>().GetByIdAsync(f => f.Id == feeId, disabledTracking: false);
         if (fee == null) return NotFound();
+        if (provider == "cash")
+        {
+            if (paymentId != feeId || fee.PaymentMethod != "CASH" || fee.FundsStatus != "RefundPending" ||
+                fee.PaidAt == null || fee.TotalAmount != vm.Amount)
+                return Conflict(new { message = "Khoản tiền mặt không đủ điều kiện hoàn hoặc số tiền không khớp." });
+            fee.FundsStatus = "Refunded";
+            fee.Status = "Cancelled";
+            fee.RefundedAt = DateTime.Now;
+            // Original collection receipt stays in TransactionId. Refund reference is retained in AuditLogs.
+            audit.Record($"Hoàn tiền mặt: fee={feeId}; amount={vm.Amount}; reference={reference}");
+            await unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
+            return Ok(new { message = "Đã ghi nhận hoàn tiền mặt.", feeId, paymentId, provider });
+        }
         var sepay = unitOfWork.GenericRepository<SePayPayment>().Query(false).Where(p => p.FeeId == feeId).ToList();
         var vnpay = unitOfWork.GenericRepository<VnPayPayment>().Query(false).Where(p => p.FeeId == feeId).ToList();
         var referenceUsed = provider == "sepay"

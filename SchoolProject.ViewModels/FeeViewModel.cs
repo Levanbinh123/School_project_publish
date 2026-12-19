@@ -1,4 +1,4 @@
-﻿
+
 using SchoolProject.Models;
 
 namespace SchoolProject.ViewModels
@@ -10,6 +10,9 @@ namespace SchoolProject.ViewModels
             Id = fee.Id;
 
             StudentId = fee.StudentId;
+            StudentName = fee.Student == null ? null : $"{fee.Student.FirstName} {fee.Student.LastName}".Trim();
+            SubjectName = fee.Subject?.Name;
+            SessionName = fee.Session?.Name;
             SubjectId = fee.SubjectId;
             SessionId = fee.SessionId;
 
@@ -17,6 +20,18 @@ namespace SchoolProject.ViewModels
             PricePerCredit = fee.PricePerCredit;
 
             Amount = fee.Amount;
+            LateFee = fee.LateFee;
+            TotalAmount = fee.TotalAmount;
+            PaymentStartDate = fee.PaymentStartDate == DateTime.MinValue ? null : fee.PaymentStartDate;
+            FundsStatus = fee.FundsStatus;
+            var now = DateTime.Now;
+            var outstanding = fee.Status is "Unpaid" or "Pending" or "Overdue";
+            IsPaymentWindowOpen = outstanding && fee.FundsStatus == "NotReceived" &&
+                PaymentStartDate.HasValue && fee.PaymentStartDate <= now && now <= fee.DueDate;
+            IsOverdue = outstanding && fee.FundsStatus == "NotReceived" &&
+                PaymentStartDate.HasValue && fee.DueDate < now;
+            TransferredAt = fee.TransferredAt;
+            RefundedAt = fee.RefundedAt;
             DueDate = fee.DueDate;
 
             Status = fee.Status;
@@ -34,6 +49,15 @@ namespace SchoolProject.ViewModels
         public string? SubjectName { get; set; }
 
         public int SessionId { get; set; }
+        public string? SessionName { get; set; }
+        public decimal LateFee { get; set; }
+        public decimal TotalAmount { get; set; }
+        public DateTime? PaymentStartDate { get; set; }
+        public string FundsStatus { get; set; } = "";
+        public bool IsPaymentWindowOpen { get; set; }
+        public bool IsOverdue { get; set; }
+        public DateTime? TransferredAt { get; set; }
+        public DateTime? RefundedAt { get; set; }
 
         public int Credits { get; set; }
 

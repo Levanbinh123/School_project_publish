@@ -475,7 +475,7 @@ namespace SchoolProject.Servies
         //    (trước đây tiền đã thu nhưng bị từ chối và không để lại dấu vết).
         //  * Nếu học phí không thể áp dụng khoản này (đã Paid bằng giao dịch khác, đã Cancelled
         //    cùng lớp, hoặc số tiền học phí đã đổi) thì đánh dấu RefundPending và trả HTTP 200
-        //    để SePay ngừng gửi lại; kế toán xử lý hoàn tiền.
+        //    để SePay ngừng gửi lại; Admin xử lý hoàn tiền.
         //  * Các IPN đồng thời của cùng một học phí được tuần tự hóa bằng khóa hàng Fee.
 
         public async Task<(bool Success, string Message)> ProcessIpn(

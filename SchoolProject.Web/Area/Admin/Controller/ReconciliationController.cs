@@ -7,8 +7,8 @@ using SchoolProject.Repositories;
 namespace SchoolProject.Web.Area.Admin.Controller;
 
 [ApiController]
-[Authorize(Roles = "Accountant")]
-[Route("api/accountant/reconciliation")]
+[Authorize(Roles = "Admin")]
+[Route("api/admin/reconciliation")]
 public class ReconciliationController(IUnitOfWork unitOfWork) : ControllerBase
 {
     private sealed record Payment(int Id, int FeeId, int StudentId, decimal Amount, string Status, DateTime? PaidAt, string? Reference, string Provider);
@@ -49,7 +49,7 @@ public class ReconciliationController(IUnitOfWork unitOfWork) : ControllerBase
                 || sp.Count(p => p.FeeId == f.Id && (p.Status == "Paid" || p.Status == "RefundPending")) + vp.Count(p => p.FeeId == f.Id && (p.Status == "Paid" || p.Status == "RefundPending")) > 1
                 || (f.Status == "Paid" && f.PaymentMethod != "CASH" && (sp.Where(p => p.FeeId == f.Id && (p.Status == "Paid" || p.Status == "RefundPending")).Sum(p => (decimal?)p.Amount) ?? 0m) + (vp.Where(p => p.FeeId == f.Id && (p.Status == "Paid" || p.Status == "RefundPending")).Sum(p => (decimal?)p.Amount) ?? 0m) != f.TotalAmount)
                 || (f.Status != "Paid" && (sp.Where(p => p.FeeId == f.Id && p.Status == "Paid").Sum(p => (decimal?)p.Amount) ?? 0m) + (vp.Where(p => p.FeeId == f.Id && p.Status == "Paid").Sum(p => (decimal?)p.Amount) ?? 0m) > 0m)
-                || (f.FundsStatus == "RefundPending" && (sp.Where(p => p.FeeId == f.Id && p.Status == "RefundPending").Sum(p => (decimal?)p.Amount) ?? 0m) + (vp.Where(p => p.FeeId == f.Id && p.Status == "RefundPending").Sum(p => (decimal?)p.Amount) ?? 0m) == 0m)
+                || (f.PaymentMethod != "CASH" && f.FundsStatus == "RefundPending" && (sp.Where(p => p.FeeId == f.Id && p.Status == "RefundPending").Sum(p => (decimal?)p.Amount) ?? 0m) + (vp.Where(p => p.FeeId == f.Id && p.Status == "RefundPending").Sum(p => (decimal?)p.Amount) ?? 0m) == 0m)
                 || sp.Any(p => p.FeeId == f.Id && p.Status == "Voided" && p.PaidAt != null)
                 || vp.Any(p => p.FeeId == f.Id && p.Status == "Voided" && p.PaidAt != null));
         }
@@ -76,7 +76,7 @@ public class ReconciliationController(IUnitOfWork unitOfWork) : ControllerBase
             if (received.Count(p => p.Status != "Refunded") > 1) flags.Add("MULTIPLE_UNREFUNDED_PAYMENTS");
             if (f.Status == "Paid" && f.PaymentMethod != "CASH" && net != f.TotalAmount) flags.Add("PAID_AMOUNT_MISMATCH");
             if (f.Status != "Paid" && net > 0 && pending != net) flags.Add("UNALLOCATED_RECEIPT");
-            if (f.FundsStatus == "RefundPending" && pending == 0) flags.Add("REFUND_NOT_MATCHED");
+            if (f.PaymentMethod != "CASH" && f.FundsStatus == "RefundPending" && pending == 0) flags.Add("REFUND_NOT_MATCHED");
             if (all.Any(p => p.Status == "Voided" && p.PaidAt != null)) flags.Add("VOID_REVIEW");
             return new { feeId = f.Id, f.StudentId, f.Status, f.FundsStatus, f.PaymentMethod, expected = f.TotalAmount,
                 grossRecorded = gross, refundedRecorded = refunded, refundPending = pending, netRecorded = net,

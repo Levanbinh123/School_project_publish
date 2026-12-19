@@ -39,96 +39,6 @@ namespace SchoolProject.Servies
         }
 
         // =========================================
-        // CREATE ACCOUNTANT
-        // ADMIN ONLY VIA CONTROLLER
-        // =========================================
-        public async Task<string> CreateAccountant(
-            AccountantRegisterViewModel vm)
-        {
-            if (vm == null)
-                throw new ArgumentNullException(nameof(vm));
-
-            if (string.IsNullOrWhiteSpace(vm.FullName))
-                throw new Exception("Họ tên không được để trống.");
-
-            if (string.IsNullOrWhiteSpace(vm.Email))
-                throw new Exception("Email không được để trống.");
-
-            if (string.IsNullOrWhiteSpace(vm.Password))
-                throw new Exception("Mật khẩu không được để trống.");
-
-            var email = vm.Email.Trim();
-
-            var existingUser =
-                await _userManager.FindByEmailAsync(email);
-
-            if (existingUser != null)
-                throw new Exception("Email đã được sử dụng.");
-
-            // Kiểm tra role Accountant đã tồn tại chưa
-            var roleExists = await _context.Roles
-                .AnyAsync(x => x.Name == WebSiteRole.Website_Accountant);
-
-            if (!roleExists)
-            {
-                throw new Exception(
-                    "Role Accountant chưa tồn tại. Vui lòng kiểm tra DbInitializer.");
-            }
-
-            // Bắt đầu transaction
-            await using var transaction =
-                await _context.Database.BeginTransactionAsync();
-
-            try
-            {
-                var user = new ApplicationUser
-                {
-                    UserName = email,
-                    Email = email,
-                    FullName = vm.FullName.Trim()
-                };
-
-                // BƯỚC 1: Tạo tài khoản Identity
-                var createResult = await _userManager.CreateAsync(
-                    user,
-                    vm.Password);
-
-                if (!createResult.Succeeded)
-                {
-                    throw new Exception(
-                        "Tạo tài khoản thất bại: " +
-                        string.Join("; ",
-                            createResult.Errors.Select(x => x.Description)));
-                }
-
-                // BƯỚC 2: Gán role Accountant
-                var roleResult = await _userManager.AddToRoleAsync(
-                    user,
-                    WebSiteRole.Website_Accountant);
-
-                if (!roleResult.Succeeded)
-                {
-                    throw new Exception(
-                        "Gán role Accountant thất bại: " +
-                        string.Join("; ",
-                            roleResult.Errors.Select(x => x.Description)));
-                }
-
-                // BƯỚC 3: Commit khi cả hai thao tác thành công
-                await transaction.CommitAsync();
-
-                return user.Id;
-            }
-            catch
-            {
-                // Có lỗi thì rollback toàn bộ transaction
-                await transaction.RollbackAsync();
-
-                throw;
-            }
-        }
-
-        // =========================================
         // LOGIN
         // =========================================
         public async Task<LoginResponseViewModel?> Login(
@@ -170,6 +80,8 @@ namespace SchoolProject.Servies
 
             // Lấy danh sách role
             var roles = await _userManager.GetRolesAsync(user);
+            if (!WebSiteRole.HasSupportedRoles(roles))
+                return null;
 
             var claims = new List<Claim>
             {

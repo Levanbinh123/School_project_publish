@@ -241,7 +241,8 @@ builder.Services
                 }
                 var roles = await manager.GetRolesAsync(user);
                 var tokenRoles = principal!.FindAll(System.Security.Claims.ClaimTypes.Role).Select(c => c.Value);
-                if (!new HashSet<string>(roles).SetEquals(tokenRoles))
+                if (!WebSiteRole.HasSupportedRoles(roles) ||
+                    !new HashSet<string>(roles).SetEquals(tokenRoles))
                 {
                     context.Fail("Roles changed");
                     return;

@@ -1,4 +1,4 @@
-﻿using SchoolProject.ViewModels;
+using SchoolProject.ViewModels;
 
 namespace SchoolProject.Servies
 {
@@ -13,8 +13,6 @@ namespace SchoolProject.Servies
         string GetUserIdFromJwt();
         Task<int> GetStudentIdByUserId(
             string userId);
-        // Tạo tài khoản Accountant
-        Task<string> CreateAccountant(AccountantRegisterViewModel vm);
 
         // Người dùng tự đổi mật khẩu
         Task<(bool Succeeded, string[] Errors)> ChangePassword(

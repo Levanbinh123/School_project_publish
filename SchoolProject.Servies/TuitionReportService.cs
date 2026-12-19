@@ -29,9 +29,10 @@ namespace SchoolProject.Servies
                 .GenericRepository<SePayPayment>()
                 .GetAllAsync();
 
-            // Hóa đơn của lớp đã hủy không còn là khoản phải thu.
+            var vnPayPayments = await _unitOfWork.GenericRepository<VnPayPayment>().GetAllAsync();
+            // Hóa đơn đã hủy/chờ hoàn/đã hoàn không còn là khoản phải thu.
             var activeFees = fees
-                .Where(x => x.Status != "Cancelled")
+                .Where(x => x.Status != "Cancelled" && x.FundsStatus != "RefundPending" && x.FundsStatus != "Refunded")
                 .ToList();
 
             var paidFees = activeFees
@@ -50,7 +51,7 @@ namespace SchoolProject.Servies
             // Chưa thanh toán và đã vượt DueDate.
             var overdueFees = activeFees
                 .Where(x =>
-                    x.Status != "Paid" &&
+                    x.Status != "Paid" && x.PaymentStartDate != DateTime.MinValue &&
                     x.DueDate < DateTime.Now)
                 .ToList();
 
@@ -106,17 +107,21 @@ namespace SchoolProject.Servies
                         x.FundsStatus == "TransferPending")
                     .Sum(x => x.TotalAmount),
 
-                TotalRefundPendingAmount = sePayPayments
-                    .Where(x => x.Status == "RefundPending")
-                    .Sum(x => x.Amount) + fees
-                    .Where(x => x.FundsStatus == "RefundPending" &&
-                        !sePayPayments.Any(p => p.FeeId == x.Id && p.Status == "RefundPending"))
-                    .Sum(x => x.TotalAmount),
+                TotalRefundPendingAmount = sePayPayments.Where(x => x.Status == "RefundPending").Sum(x => x.Amount)
+                    + vnPayPayments.Where(x => x.Status == "RefundPending").Sum(x => x.Amount)
+                    + fees.Where(x => x.FundsStatus == "RefundPending" &&
+                        (x.PaymentMethod == "CASH" ||
+                         (!sePayPayments.Any(p => p.FeeId == x.Id && p.Status == "RefundPending") &&
+                          !vnPayPayments.Any(p => p.FeeId == x.Id && p.Status == "RefundPending"))))
+                        .Sum(x => x.TotalAmount),
 
-                TotalRefundedAmount = fees
-                    .Where(x =>
-                        x.FundsStatus == "Refunded")
-                    .Sum(x => x.TotalAmount),
+                TotalRefundedAmount = sePayPayments.Where(x => x.Status == "Refunded").Sum(x => x.Amount)
+                    + vnPayPayments.Where(x => x.Status == "Refunded").Sum(x => x.Amount)
+                    + fees.Where(x => x.FundsStatus == "Refunded" &&
+                        (x.PaymentMethod == "CASH" ||
+                         (!sePayPayments.Any(p => p.FeeId == x.Id && p.Status == "Refunded") &&
+                          !vnPayPayments.Any(p => p.FeeId == x.Id && p.Status == "Refunded"))))
+                        .Sum(x => x.TotalAmount),
 
                 // SePay
                 SePayPaymentCount = sePayPayments
@@ -159,7 +164,7 @@ namespace SchoolProject.Servies
                 .ToList();
 
             var activeFees = fees
-                .Where(x => x.Status != "Cancelled")
+                .Where(x => x.Status != "Cancelled" && x.FundsStatus != "RefundPending" && x.FundsStatus != "Refunded")
                 .ToList();
 
             var paidFees = activeFees
@@ -172,7 +177,7 @@ namespace SchoolProject.Servies
 
             var overdueFees = activeFees
                 .Where(x =>
-                    x.Status != "Paid" &&
+                    x.Status != "Paid" && x.PaymentStartDate != DateTime.MinValue &&
                     x.DueDate < DateTime.Now)
                 .ToList();
 

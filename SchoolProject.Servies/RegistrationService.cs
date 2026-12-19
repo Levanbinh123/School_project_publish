@@ -544,7 +544,7 @@ namespace SchoolProject.Servies
                 (fee.Status != "Unpaid" || fee.FundsStatus != "NotReceived"))
             {
                 throw new Exception(
-                    "Không thể hủy tự động vì học phí đã phát sinh giao dịch. Vui lòng liên hệ phòng kế toán.");
+                    "Không thể hủy tự động vì học phí đã phát sinh giao dịch. Vui lòng liên hệ quản trị viên.");
             }
 
             // Giữ lịch sử đăng ký và Fee để không vi phạm unique index.

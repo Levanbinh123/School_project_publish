@@ -31,9 +31,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception)
+            catch (FeeOperationException ex)
             {
-                throw;
+                return Conflict(new { message = ex.Message });
             }
         }
 
@@ -59,9 +59,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
                 return Ok(result);
             }
-            catch (Exception)
+            catch (FeeOperationException ex)
             {
-                throw;
+                return Conflict(new { message = ex.Message });
             }
         }
 
@@ -90,9 +90,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     data = result
                 });
             }
-            catch (Exception)
+            catch (FeeOperationException ex)
             {
-                throw;
+                return Conflict(new { message = ex.Message });
             }
         }
 
@@ -122,9 +122,23 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     data = result
                 });
             }
-            catch (Exception)
+            catch (FeeOperationException ex)
             {
-                throw;
+                return Conflict(new { message = ex.Message });
+            }
+        }
+
+        [HttpPost("{id:int}/confirm-cash")]
+        public async Task<IActionResult> ConfirmCash(int id, ConfirmCashFeeViewModel vm)
+        {
+            try
+            {
+                var result = await _feeService.ConfirmCash(id, vm);
+                return Ok(new { message = "Đã ghi nhận thu tiền mặt.", data = result });
+            }
+            catch (FeeOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
             }
         }
 
@@ -154,9 +168,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "Xóa học phí thành công."
                 });
             }
-            catch (Exception)
+            catch (FeeOperationException ex)
             {
-                throw;
+                return Conflict(new { message = ex.Message });
             }
         }
     }

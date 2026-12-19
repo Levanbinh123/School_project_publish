@@ -1,4 +1,4 @@
-﻿using SchoolProject.Models;
+using SchoolProject.Models;
 using SchoolProject.ViewModels;
 
 namespace SchoolProject.Servies
@@ -20,6 +20,8 @@ namespace SchoolProject.Servies
         Task<FeeViewModel> UpdateFee(
             int id,
             UpdateFeeViewModel vm);
+
+        Task<FeeViewModel> ConfirmCash(int id, ConfirmCashFeeViewModel vm);
 
         Task<bool> DeleteFee(
             int id);

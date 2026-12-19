@@ -105,34 +105,5 @@ namespace SchoolProject.Web.Controllers
             });
         }
 
-        // =========================
-        // CREATE ACCOUNTANT
-        // ADMIN ONLY
-        // =========================
-        [HttpPost("create-accountant")]
-        [Authorize(Roles = WebSiteRole.Website_Admin)]
-        public async Task<IActionResult> CreateAccountant(
-            [FromBody] AccountantRegisterViewModel vm)
-        {
-            if (!ModelState.IsValid)
-                return BadRequest(ModelState);
-
-            try
-            {
-                var userId = await _authService.CreateAccountant(vm);
-
-                return Ok(new
-                {
-                    message = "Tạo tài khoản Accountant thành công.",
-                    userId = userId,
-                    email = vm.Email,
-                    role = WebSiteRole.Website_Accountant
-                });
-            }
-            catch (Exception)
-            {
-                throw;
-            }
-        }
     }
 }

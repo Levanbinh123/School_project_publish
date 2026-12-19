@@ -1,19 +1,17 @@
-﻿using SchoolProject.Models;
+using Microsoft.EntityFrameworkCore;
+using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
 
 namespace SchoolProject.Servies
 {
+    public sealed class FeeOperationException(string message) : Exception(message) { }
+
     public class FeeService: IFeeService
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly IAuditService _audit;
 
-        // Các trạng thái Admin được phép đặt thủ công. "Pending" do hệ thống quản lý.
-        private static readonly string[] ManualFeeStatuses =
-        {
-            "Unpaid", "Paid", "Overdue", "Cancelled"
-        };
 
         public FeeService(
             IUnitOfWork unitOfWork,
@@ -33,7 +31,7 @@ namespace SchoolProject.Servies
                 _unitOfWork.GenericRepository<Fee>();
 
             var fees = repository
-                .GetAll()
+                .GetAll(include: q => q.Include(f => f.Student).Include(f => f.Subject).Include(f => f.Session))
                 .ToList();
 
             return fees
@@ -52,7 +50,7 @@ namespace SchoolProject.Servies
                 _unitOfWork.GenericRepository<Fee>();
 
             var fee = await repository
-                .GetByIdAsync(x => x.Id == id);
+                .GetByIdAsync(x => x.Id == id, include: q => q.Include(f => f.Student).Include(f => f.Subject).Include(f => f.Session));
 
             if (fee == null)
             {
@@ -80,9 +78,9 @@ namespace SchoolProject.Servies
             var student = await studentRepository
                 .GetByIdAsync(x => x.Id == vm.StudentId);
 
-            if (student == null)
+            if (student == null || student.IsDeleted)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không tìm thấy sinh viên.");
             }
 
@@ -99,7 +97,7 @@ namespace SchoolProject.Servies
 
             if (subject == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không tìm thấy môn học.");
             }
 
@@ -116,7 +114,7 @@ namespace SchoolProject.Servies
 
             if (session == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không tìm thấy session.");
             }
 
@@ -138,12 +136,12 @@ namespace SchoolProject.Servies
                 .GetAll(filter: x =>
                     x.StudentId == vm.StudentId &&
                     x.SubjectId == vm.SubjectId &&
-                    x.SessionId == vm.SessionId)
+                    x.SessionId == vm.SessionId && x.Status == EnrollStatus.Registered)
                 .FirstOrDefault();
 
             if (enroll == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Sinh viên chưa đăng ký môn học này.");
             }
 
@@ -162,7 +160,7 @@ namespace SchoolProject.Servies
 
             if (tuitionRate == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không tìm thấy mức học phí của năm học.");
             }
 
@@ -175,7 +173,7 @@ namespace SchoolProject.Servies
 
             if (credits <= 0)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Số tín chỉ của môn học không hợp lệ.");
             }
 
@@ -214,7 +212,7 @@ namespace SchoolProject.Servies
 
             if (exists)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Sinh viên đã có học phí cho môn học này.");
             }
 
@@ -223,6 +221,14 @@ namespace SchoolProject.Servies
             // 10. Tạo Fee
             // --------------------------------------------------------
 
+            var classSession = enroll.ClassSessionId.HasValue
+                ? await _unitOfWork.GenericRepository<ClassSession>()
+                    .GetByIdAsync(x => x.Id == enroll.ClassSessionId.Value)
+                : null;
+            if (classSession == null ||
+                classSession.Status is ClassSessionStatus.Cancelled or ClassSessionStatus.PaymentClosed
+                    or ClassSessionStatus.Confirmed or ClassSessionStatus.InProgress or ClassSessionStatus.Completed)
+                throw new FeeOperationException("Chỉ tạo bổ sung học phí cho đăng ký còn hiệu lực trước khi kết thúc thanh toán.");
             var fee = new Fee
             {
                 StudentId = vm.StudentId,
@@ -241,8 +247,8 @@ namespace SchoolProject.Servies
                 // Tổng tiền ban đầu bằng học phí gốc
                 TotalAmount = amount,
 
-                PaymentStartDate = DateTime.MinValue,
-                DueDate = vm.DueDate,
+                PaymentStartDate = classSession.PaymentStartDate ?? DateTime.MinValue,
+                DueDate = classSession.PaymentEndDate ?? vm.DueDate,
 
                 Status = "Unpaid",
                 FundsStatus = "NotReceived"
@@ -272,7 +278,7 @@ namespace SchoolProject.Servies
 
             if (result == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không thể tạo học phí.");
             }
 
@@ -285,94 +291,85 @@ namespace SchoolProject.Servies
         // UPDATE FEE
         // ============================================================
 
-        public async Task<FeeViewModel> UpdateFee(
-            int id,
-            UpdateFeeViewModel vm)
+        public async Task<FeeViewModel> UpdateFee(int id, UpdateFeeViewModel vm)
         {
-            var repository =
-                _unitOfWork.GenericRepository<Fee>();
-
-            var fee = await repository
-                .GetByIdAsync(x => x.Id == id);
-
-            if (fee == null)
-            {
-                throw new Exception(
-                    "Không tìm thấy học phí.");
-            }
-
-
-            // --------------------------------------------------------
-            // Update DueDate
-            // --------------------------------------------------------
-
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
+            await _unitOfWork.LockFeeAsync(id);
+            var fee = await _unitOfWork.GenericRepository<Fee>()
+                .GetByIdAsync(f => f.Id == id, disabledTracking: false);
+            if (fee == null) throw new KeyNotFoundException("Không tìm thấy học phí.");
+            if (vm.Status != fee.Status)
+                throw new FeeOperationException("Không đổi trạng thái học phí thủ công. Dùng xác nhận thu tiền hoặc quy trình hủy lớp/hoàn tiền.");
+            if (fee.Status != "Unpaid" || fee.FundsStatus != "NotReceived" ||
+                fee.PaymentStartDate != DateTime.MinValue ||
+                !string.IsNullOrEmpty(fee.TransactionId))
+                throw new FeeOperationException("Thời hạn đã được đồng bộ theo lớp hoặc học phí có giao dịch.");
+            if (vm.DueDate <= DateTime.Now)
+                throw new FeeOperationException("Hạn đóng phải ở tương lai.");
+            var oldDue = fee.DueDate;
             fee.DueDate = vm.DueDate;
-
-
-            // --------------------------------------------------------
-            // Update Status
-            // --------------------------------------------------------
-
-            // Trước đây Admin có thể gán BẤT KỲ chuỗi nào làm trạng thái (kể cả "Paid" cho khoản
-            // đã nhận/chưa nhận tiền qua cổng thanh toán) mà không để lại dấu vết nào.
-            var newStatus = (vm.Status ?? string.Empty).Trim();
-
-            if (!ManualFeeStatuses.Contains(newStatus))
-            {
-                throw new Exception(
-                    "Trạng thái học phí không hợp lệ. " +
-                    "Giá trị cho phép: " + string.Join(", ", ManualFeeStatuses) + ".");
-            }
-
-            bool hasGatewayMoney =
-                !string.IsNullOrEmpty(fee.TransactionId) ||
-                fee.FundsStatus != "NotReceived";
-
-            if (hasGatewayMoney && newStatus != fee.Status)
-            {
-                throw new Exception(
-                    "Học phí đã phát sinh giao dịch qua cổng thanh toán nên không thể đổi trạng thái " +
-                    "thủ công. Vui lòng xử lý đối soát/hoàn tiền.");
-            }
-
-            var oldStatus = fee.Status;
-
-            if (newStatus == "Paid" && oldStatus != "Paid")
-            {
-                // Ghi nhận thu thủ công (tiền mặt)
-                fee.PaymentMethod ??= "CASH";
-                fee.PaidAt = DateTime.Now;
-            }
-            else if (oldStatus == "Paid" && newStatus != "Paid")
-            {
-                // Chỉ tới được đây với khoản thu thủ công (khoản qua cổng thanh toán đã bị chặn ở trên)
-                fee.PaymentMethod = null;
-                fee.PaidAt = null;
-            }
-
-            fee.Status = newStatus;
-
-            _audit.Record(
-                $"Cập nhật học phí {fee.Id} (SV {fee.StudentId}): trạng thái {oldStatus} -> {newStatus}.");
-
-
-            // --------------------------------------------------------
-            // Update
-            // --------------------------------------------------------
-
-            repository.Update(fee);
-
-
-            // --------------------------------------------------------
-            // Save
-            // --------------------------------------------------------
-
-            _unitOfWork.Save();
-
-
+            _audit.Record($"Điều chỉnh hạn học phí {id}: {oldDue:O} -> {fee.DueDate:O}.");
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
             return new FeeViewModel(fee);
         }
 
+        // Admin records an externally received cash payment, never an arbitrary status change.
+        public async Task<FeeViewModel> ConfirmCash(int id, ConfirmCashFeeViewModel vm)
+        {
+            var reference = vm.Reference?.Trim() ?? "";
+            if (reference.Length == 0 || reference.Length > 80 || reference.Any(char.IsControl) || vm.Amount <= 0)
+                throw new FeeOperationException("Cần mã phiếu thu và số tiền hợp lệ.");
+            var snapshot = await _unitOfWork.GenericRepository<Fee>()
+                .GetByIdAsync(f => f.Id == id);
+            if (snapshot == null) throw new KeyNotFoundException("Không tìm thấy học phí.");
+            var classes = await _unitOfWork.GenericRepository<Enroll>().Query()
+                .Where(e => e.StudentId == snapshot.StudentId && e.SubjectId == snapshot.SubjectId &&
+                    e.SessionId == snapshot.SessionId && e.Status == EnrollStatus.Registered &&
+                    e.ClassSessionId != null)
+                .Select(e => e.ClassSessionId!.Value).Distinct().ToListAsync();
+            if (classes.Count != 1)
+                throw new FeeOperationException("Không tìm thấy một lớp đăng ký hợp lệ để thu tiền.");
+            var classId = classes[0];
+
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
+            await _unitOfWork.LockClassSessionAsync(classId);
+            await _unitOfWork.LockFeeAsync(id);
+            var fee = await _unitOfWork.GenericRepository<Fee>()
+                .GetByIdAsync(f => f.Id == id, disabledTracking: false);
+            if (fee == null) throw new KeyNotFoundException("Không tìm thấy học phí.");
+            var now = DateTime.Now;
+            if (fee.Status != "Unpaid" && fee.Status != "Pending" && fee.Status != "Overdue" ||
+                fee.FundsStatus != "NotReceived" || fee.PaidAt != null ||
+                !string.IsNullOrEmpty(fee.TransactionId))
+                throw new FeeOperationException("Khoản phí không còn đủ điều kiện ghi nhận thu tiền.");
+            if (fee.TotalAmount <= 0 || vm.Amount != fee.TotalAmount)
+                throw new FeeOperationException("Số tiền phải đúng bằng tổng học phí hiện tại.");
+            var valid = await _unitOfWork.GenericRepository<Enroll>().Query()
+                .AnyAsync(e => e.StudentId == fee.StudentId && e.SubjectId == fee.SubjectId &&
+                    e.SessionId == fee.SessionId && e.Status == EnrollStatus.Registered &&
+                    e.ClassSessionId == classId && e.ClassSession != null &&
+                    e.ClassSession.Status == ClassSessionStatus.PaymentOpen &&
+                    e.ClassSession.PaymentStartDate != null && e.ClassSession.PaymentEndDate != null &&
+                    e.ClassSession.PaymentStartDate <= now && e.ClassSession.PaymentEndDate >= now);
+            if (!valid)
+                throw new FeeOperationException("Lớp không đang trong thời gian thu học phí.");
+            var onlineWindow = now.AddMinutes(-15);
+            if (await _unitOfWork.GenericRepository<SePayPayment>().Query().AnyAsync(p => p.FeeId == id &&
+                    (p.Status == "Paid" || p.Status == "RefundPending" || (p.Status == "Pending" && p.CreatedAt >= onlineWindow))) ||
+                await _unitOfWork.GenericRepository<VnPayPayment>().Query().AnyAsync(p => p.FeeId == id &&
+                    (p.Status == "Paid" || p.Status == "RefundPending" || (p.Status == "Pending" && p.CreatedAt >= onlineWindow))))
+                throw new FeeOperationException("Có giao dịch trực tuyến đang xử lý hoặc cần đối soát. Chưa thể ghi nhận tiền mặt.");
+            fee.Status = "Paid";
+            fee.PaymentMethod = "CASH";
+            fee.TransactionId = reference;
+            fee.PaidAt = now;
+            fee.FundsStatus = "Held";
+            _audit.Record($"Thu tiền mặt: fee={id}; amount={vm.Amount}; receipt={reference}");
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
+            return new FeeViewModel(fee);
+        }
 
         // ============================================================
         // DELETE FEE
@@ -380,30 +377,27 @@ namespace SchoolProject.Servies
 
         public async Task<bool> DeleteFee(int id)
         {
-            var repository =
-                _unitOfWork.GenericRepository<Fee>();
-
-            var fee = await repository
-                .GetByIdAsync(x => x.Id == id);
-
-            if (fee == null)
-            {
-                throw new Exception(
-                    "Không tìm thấy học phí.");
-            }
-
+            await using var transaction = await _unitOfWork.BeginTransactionAsync();
+            await _unitOfWork.LockFeeAsync(id);
+            var repository = _unitOfWork.GenericRepository<Fee>();
+            var fee = await repository.GetByIdAsync(x => x.Id == id, disabledTracking: false);
+            if (fee == null) return false;
+            if (await _unitOfWork.GenericRepository<Enroll>().Query().AnyAsync(e =>
+                e.StudentId == fee.StudentId && e.SubjectId == fee.SubjectId && e.SessionId == fee.SessionId &&
+                e.Status == EnrollStatus.Registered))
+                throw new FeeOperationException("Không xóa khoản phí của lượt đăng ký còn hiệu lực.");
 
             // Học phí là chứng từ tài chính: chỉ được xóa khi chưa phát sinh bất kỳ giao dịch nào.
             if (fee.Status != "Unpaid" && fee.Status != "Cancelled")
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Chỉ được xóa học phí chưa thanh toán hoặc đã hủy.");
             }
 
             if (fee.FundsStatus != "NotReceived" ||
                 !string.IsNullOrEmpty(fee.TransactionId))
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Học phí đã phát sinh giao dịch, không thể xóa.");
             }
 
@@ -415,7 +409,7 @@ namespace SchoolProject.Servies
 
             if (hasPayments)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Học phí đã có lịch sử giao dịch thanh toán, không thể xóa. " +
                     "Hãy chuyển trạng thái sang Cancelled.");
             }
@@ -424,9 +418,8 @@ namespace SchoolProject.Servies
                 $"Xóa học phí {fee.Id} (SV {fee.StudentId}, trạng thái {fee.Status}).");
 
             repository.Delete(fee);
-
-            _unitOfWork.Save();
-
+            await _unitOfWork.SaveAsync();
+            await transaction.CommitAsync();
             return true;
         }
 
@@ -453,7 +446,7 @@ namespace SchoolProject.Servies
 
             if (student == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không tìm thấy sinh viên.");
             }
 
@@ -467,7 +460,7 @@ namespace SchoolProject.Servies
 
             var fees = feeRepository
                 .GetAll(filter: x =>
-                    x.StudentId == student.Id)
+                    x.StudentId == student.Id, include: q => q.Include(f => f.Subject).Include(f => f.Session))
                 .ToList();
 
 
@@ -500,7 +493,7 @@ namespace SchoolProject.Servies
 
             if (student == null)
             {
-                throw new Exception(
+                throw new FeeOperationException(
                     "Không tìm thấy sinh viên.");
             }
 
@@ -515,7 +508,7 @@ namespace SchoolProject.Servies
             var fee = await feeRepository
                 .GetByIdAsync(x =>
                     x.Id == feeId &&
-                    x.StudentId == student.Id);
+                    x.StudentId == student.Id, include: q => q.Include(f => f.Subject).Include(f => f.Session));
 
             if (fee == null)
             {

@@ -1,4 +1,4 @@
-﻿
+
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -33,6 +33,8 @@ namespace SchoolProject.Servies
             int feeId,
             string ipAddress)
         {
+            await using var dbTransaction = await _unitOfWork.BeginTransactionAsync();
+            await _unitOfWork.LockFeeAsync(feeId);
             // Tìm Student theo tài khoản đăng nhập
             var student = await _unitOfWork
                 .GenericRepository<Student>()
@@ -53,9 +55,8 @@ namespace SchoolProject.Servies
                 throw new Exception(
                     "Không tìm thấy khoản học phí.");
 
-            if (fee.Status == "Paid")
-                throw new Exception(
-                    "Khoản học phí này đã được thanh toán.");
+            if (fee.Status == "Paid" || fee.Status == "Cancelled" || fee.FundsStatus != "NotReceived")
+                throw new Exception("Khoản học phí không còn đủ điều kiện thanh toán.");
 
             if (fee.TotalAmount <= 0)
                 throw new Exception(
@@ -97,7 +98,8 @@ namespace SchoolProject.Servies
                 .GenericRepository<VnPayPayment>()
                 .AddAsync(payment);
 
-            _unitOfWork.Save();
+            await _unitOfWork.SaveAsync();
+            await dbTransaction.CommitAsync();
 
             var createDate = DateTime.Now.ToString(
                 "yyyyMMddHHmmss",
@@ -321,17 +323,15 @@ namespace SchoolProject.Servies
                     );
                 }
 
-                var payment = await _unitOfWork
-                    .GenericRepository<VnPayPayment>()
+                // Read the immutable fee ID first; then serialize with the cash and SePay flows.
+                var snapshot = await _unitOfWork.GenericRepository<VnPayPayment>()
                     .GetByIdAsync(x => x.TxnRef == txnRef);
-
-                if (payment == null)
-                {
-                    return (
-                        false,
-                        "Payment not found"
-                    );
-                }
+                if (snapshot == null) return (false, "Payment not found");
+                await using var dbTransaction = await _unitOfWork.BeginTransactionAsync();
+                await _unitOfWork.LockFeeAsync(snapshot.FeeId);
+                var payment = await _unitOfWork.GenericRepository<VnPayPayment>()
+                    .GetByIdAsync(x => x.TxnRef == txnRef, disabledTracking: false);
+                if (payment == null) return (false, "Payment not found");
 
                 // Kiểm tra số tiền
                 if (!IsAmountValid(payment, query))
@@ -343,7 +343,7 @@ namespace SchoolProject.Servies
                 }
 
                 // IPN gửi lại sau khi đã xác nhận
-                if (payment.Status == "Paid")
+                if (payment.Status is "Paid" or "RefundPending" or "Refunded")
                 {
                     return (
                         true,
@@ -362,6 +362,7 @@ namespace SchoolProject.Servies
                     transactionStatus == "00")
                 {
                     await MarkPaymentSuccess(payment, query);
+                    await dbTransaction.CommitAsync();
 
                     return (
                         true,
@@ -376,7 +377,8 @@ namespace SchoolProject.Servies
                     .GenericRepository<VnPayPayment>()
                     .Update(payment);
 
-                _unitOfWork.Save();
+                await _unitOfWork.SaveAsync();
+                await dbTransaction.CommitAsync();
 
                 return (
                     true,
@@ -401,77 +403,47 @@ namespace SchoolProject.Servies
             VnPayPayment payment,
             IQueryCollection query)
         {
-            if (payment.Status == "Paid")
-                return;
+            if (payment.Status is "Paid" or "RefundPending" or "Refunded") return;
 
-            var fee = await _unitOfWork
-                .GenericRepository<Fee>()
-                .GetByIdAsync(x => x.Id == payment.FeeId);
-
-            if (fee == null)
-                throw new Exception("Không tìm thấy Fee.");
-
-            if (fee.StudentId != payment.StudentId)
-                throw new Exception("Student không khớp.");
-
-            if (fee.Status == "Paid")
-            {
-                throw new Exception(
-                    "Fee đã được thanh toán bằng giao dịch khác.");
-            }
-
-            // Kiểm tra tổng học phí hiện tại
-            if (fee.TotalAmount != payment.Amount)
-            {
-                throw new Exception(
-                    "Tổng học phí hiện tại không khớp giao dịch.");
-            }
-
-            if (!IsAmountValid(payment, query))
-            {
-                throw new Exception(
-                    "Số tiền VNPay không khớp.");
-            }
-
-            if (query["vnp_ResponseCode"].ToString() != "00" ||
+            var fee = await _unitOfWork.GenericRepository<Fee>()
+                .GetByIdAsync(x => x.Id == payment.FeeId, disabledTracking: false);
+            if (fee == null || fee.StudentId != payment.StudentId)
+                throw new Exception("Thông tin học phí không khớp.");
+            if (!IsAmountValid(payment, query) ||
+                query["vnp_ResponseCode"].ToString() != "00" ||
                 query["vnp_TransactionStatus"].ToString() != "00")
+                throw new Exception("Giao dịch VNPay không hợp lệ.");
+
+            var now = DateTime.Now;
+            payment.TransactionNo = query["vnp_TransactionNo"].ToString();
+            payment.BankCode = query["vnp_BankCode"].ToString();
+            payment.PaidAt = now;
+
+            bool validRegistration = await _unitOfWork.GenericRepository<Enroll>().Query()
+                .AnyAsync(e => e.StudentId == fee.StudentId && e.SubjectId == fee.SubjectId &&
+                    e.SessionId == fee.SessionId && e.Status == EnrollStatus.Registered &&
+                    e.ClassSession != null && e.ClassSession.Status == ClassSessionStatus.PaymentOpen &&
+                    e.ClassSession.PaymentStartDate != null && e.ClassSession.PaymentEndDate != null &&
+                    e.ClassSession.PaymentStartDate <= now && e.ClassSession.PaymentEndDate >= now);
+
+            if (fee.Status is not ("Unpaid" or "Pending" or "Overdue") ||
+                fee.FundsStatus != "NotReceived" || fee.TotalAmount != payment.Amount || !validRegistration)
             {
-                throw new Exception(
-                    "Giao dịch VNPay chưa thành công.");
+                // A signed successful receipt must not disappear if it cannot be applied.
+                payment.Status = "RefundPending";
+                if (fee.Status == "Cancelled" && fee.FundsStatus == "NotReceived")
+                    fee.FundsStatus = "RefundPending";
             }
-
-            // Cập nhật VnPayPayment
-            payment.Status = "Paid";
-
-            payment.TransactionNo =
-                query["vnp_TransactionNo"].ToString();
-
-            payment.BankCode =
-                query["vnp_BankCode"].ToString();
-
-            payment.PaidAt = DateTime.Now;
-
-            // Cập nhật Fee
-            fee.Status = "Paid";
-            fee.PaymentMethod = "VNPAY";
-
-            fee.TransactionId =
-                payment.TransactionNo;
-
-            fee.PaidAt = DateTime.Now;
-
-            // Tiền đã thu nhưng đang được giữ lại
-            fee.FundsStatus = "Held";
-
-            _unitOfWork
-                .GenericRepository<VnPayPayment>()
-                .Update(payment);
-
-            _unitOfWork
-                .GenericRepository<Fee>()
-                .Update(fee);
-
-            _unitOfWork.Save();
+            else
+            {
+                payment.Status = "Paid";
+                fee.Status = "Paid";
+                fee.PaymentMethod = "VNPAY";
+                fee.TransactionId = payment.TransactionNo;
+                fee.PaidAt = now;
+                fee.FundsStatus = "Held";
+            }
+            await _unitOfWork.SaveAsync();
         }
 
         // =========================================================

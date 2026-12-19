@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -88,7 +88,6 @@ namespace SchoolProject.Utilities
             var roles = new[]
             {
                 WebSiteRole.Website_Admin,
-                WebSiteRole.Website_Accountant,
                 WebSiteRole.Website_Student,
                 WebSiteRole.Website_Teacher
             };
