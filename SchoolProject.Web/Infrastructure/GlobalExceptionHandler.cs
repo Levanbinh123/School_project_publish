@@ -45,6 +45,10 @@ namespace SchoolProject.Web.Infrastructure
                     (StatusCodes.Status404NotFound,
                      "Không tìm thấy dữ liệu yêu cầu."),
 
+                MySqlConnector.MySqlException { Number: 1205 or 1213 } =>
+                    (StatusCodes.Status409Conflict,
+                     "Dữ liệu đang được người khác xử lý. Vui lòng tải lại và kiểm tra trước khi thử lại."),
+
                 DbUpdateConcurrencyException =>
                     (StatusCodes.Status409Conflict,
                      "Dữ liệu đã bị người khác thay đổi. Vui lòng tải lại và thử lại."),

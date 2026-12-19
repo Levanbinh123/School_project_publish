@@ -29,6 +29,9 @@ public class TuitionPolicyTests
         var f = new Fee { Status = status, FundsStatus = funds, TotalAmount = 1000000,
             PaidAt = DateTime.Now, TransactionId = "TEST-RECEIPT" };
         Assert.Equal(expected, TuitionPolicy.CanReconcile(f));
+        f.TransferredAt = DateTime.Now;
+        Assert.False(TuitionPolicy.CanReconcile(f));
+        f.TransferredAt = null;
         f.TransactionId = null;
         Assert.False(TuitionPolicy.CanReconcile(f));
     }

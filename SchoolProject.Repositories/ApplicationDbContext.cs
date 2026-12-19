@@ -38,6 +38,7 @@ namespace SchoolProject.Repositories
         public DbSet<Submission> Submissions { get; set; }
         public DbSet<Fee> Fees { get; set; }
         public DbSet<FeeSettlementEvidence> FeeSettlementEvidences { get; set; }
+        public DbSet<StudentPaymentEvidence> StudentPaymentEvidences { get; set; }
         public DbSet<Schedule> Schedules { get; set; }
         public DbSet<Notification> Notifications { get; set; }
         public DbSet<Class> Classes { get; set; }
@@ -62,10 +63,31 @@ namespace SchoolProject.Repositories
                 entity.Property(x => x.FileName).HasMaxLength(150).IsRequired();
                 entity.Property(x => x.ContentType).HasMaxLength(80).IsRequired();
                 entity.Property(x => x.Data).HasColumnType("mediumblob").IsRequired();
+                entity.Property(x => x.StatementSnapshotJson).HasColumnType("longtext");
                 entity.HasOne<Fee>().WithOne().HasForeignKey<FeeSettlementEvidence>(x => x.FeeId)
                     .OnDelete(DeleteBehavior.Restrict);
             });
+            builder.Entity<StudentPaymentEvidence>(entity =>
+            {
+                entity.HasKey(x => x.FeeId);
+                entity.Property(x => x.FeeId).ValueGeneratedNever();
+                entity.Property(x => x.FileName).HasMaxLength(150).IsRequired();
+                entity.Property(x => x.ContentType).HasMaxLength(80).IsRequired();
+                entity.Property(x => x.Data).HasColumnType("mediumblob").IsRequired();
+                entity.Property(x => x.UploadedByUserId).HasMaxLength(255).IsRequired();
+                entity.HasOne<Fee>().WithOne().HasForeignKey<StudentPaymentEvidence>(x => x.FeeId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
             builder.Entity<Fee>().Property(x => x.SettlementReference).HasMaxLength(80);
+            builder.Entity<Fee>().Property(x => x.SettlementCode).HasMaxLength(32);
+            builder.Entity<Fee>().HasIndex(x => x.SettlementCode).IsUnique();
+            builder.Entity<Fee>().Property(x => x.SettlementGatewayReference).HasMaxLength(200);
+            builder.Entity<AuditLog>(entity =>
+            {
+                entity.Property(x => x.FeeOperation).HasMaxLength(32);
+                entity.Property(x => x.ActorUserName).HasMaxLength(256);
+                entity.HasIndex(x => new { x.FeeId, x.FeeOperation, x.PaymentId });
+            });
             builder.Entity<Faculty>().Property(x => x.Name).HasMaxLength(150).IsRequired();
             builder.Entity<Faculty>().HasIndex(x => x.Name).IsUnique();
             builder.Entity<Department>().Property(x => x.Name).HasMaxLength(150).IsRequired();

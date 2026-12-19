@@ -8,5 +8,6 @@ public class FeeSettlementEvidence
     public string ContentType { get; set; } = "";
     public int SizeBytes { get; set; }
     public byte[] Data { get; set; } = Array.Empty<byte>();
+    public string? StatementSnapshotJson { get; set; }
     public DateTime CreatedAt { get; set; }
 }

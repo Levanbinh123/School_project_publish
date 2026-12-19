@@ -293,6 +293,10 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     message = "Đã hủy lớp học phần thành công."
                 });
             }
+            catch (FeeOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
             catch (Exception ex)
             {
                 return BadRequest(new

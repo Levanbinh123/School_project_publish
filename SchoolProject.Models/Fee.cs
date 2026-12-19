@@ -39,7 +39,10 @@ namespace SchoolProject.Models
         public DateTime? PaidAt { get; set; }
 
         public DateTime? TransferredAt { get; set; }
+        // Internal slip number, external bank/receipt reference and verified gateway ID are distinct.
+        public string? SettlementCode { get; set; }
         public string? SettlementReference { get; set; }
+        public string? SettlementGatewayReference { get; set; }
 
         public DateTime? RefundedAt { get; set; }
 

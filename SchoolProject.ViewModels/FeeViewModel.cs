@@ -57,7 +57,15 @@ namespace SchoolProject.ViewModels
         public bool IsPaymentWindowOpen { get; set; }
         public bool IsOverdue { get; set; }
         public bool CanConfirmSettlement { get; set; }
+        public bool CanUploadStudentEvidence { get; set; }
+        public StudentPaymentEvidenceViewModel? StudentEvidence { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? SettlementCode { get; set; }
         public string? SettlementReference { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? SettlementGatewayReference { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<FeeOperationViewModel>? AdminActions { get; set; }
         public DateTime? TransferredAt { get; set; }
         public DateTime? RefundedAt { get; set; }
 

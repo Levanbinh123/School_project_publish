@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using SchoolProject.Models;
@@ -18,6 +19,9 @@ namespace SchoolProject.Servies
         /// nên nằm trong cùng transaction với thay đổi dữ liệu mà nó mô tả.
         /// </summary>
         void Record(string action);
+
+        // Require a real authenticated admin; do not accept actor data from request bodies.
+        Task RecordFeeOperationAsync(int feeId, string operation, int? paymentId, string action);
     }
 
     public class AuditService : IAuditService
@@ -34,6 +38,28 @@ namespace SchoolProject.Servies
             _unitOfWork = unitOfWork;
             _httpContextAccessor = httpContextAccessor;
             _logger = logger;
+        }
+
+        public async Task RecordFeeOperationAsync(int feeId, string operation, int? paymentId, string action)
+        {
+            var principal = _httpContextAccessor.HttpContext?.User;
+            var userId = principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (principal?.Identity?.IsAuthenticated != true || !principal.IsInRole("Admin") ||
+                string.IsNullOrWhiteSpace(userId))
+                throw new UnauthorizedAccessException("Cần tài khoản Admin hợp lệ để xác nhận nghiệp vụ học phí.");
+
+            var actor = await _unitOfWork.GenericRepository<ApplicationUser>().Query()
+                .Where(u => u.Id == userId)
+                .Select(u => new { u.Id, u.FullName, u.UserName }).SingleOrDefaultAsync();
+            if (actor == null)
+                throw new UnauthorizedAccessException("Không tìm thấy tài khoản thực hiện.");
+
+            _unitOfWork.GenericRepository<AuditLog>().Add(new AuditLog
+            {
+                UserId = actor.Id, ActorName = actor.FullName, ActorUserName = actor.UserName,
+                FeeId = feeId, FeeOperation = operation, PaymentId = paymentId,
+                Action = action, CreatedAt = DateTime.Now
+            });
         }
 
         public void Record(string action)

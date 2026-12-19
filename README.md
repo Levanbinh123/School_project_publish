@@ -639,3 +639,17 @@ docker compose up -d --build
 ```
 
 Docker Compose
+
+
+## Cập nhật nhiều Admin và đối soát
+
+[Xem hướng dẫn cập nhật, tạo Admin thứ hai và kiểm thử đồng thời](docs/HUONG_DAN_NHIEU_ADMIN_DOI_SOAT.md).
+
+
+## Minh chứng thanh toán và đối chiếu SePay
+
+[Xem hướng dẫn minh chứng và SePay](docs/HUONG_DAN_MINH_CHUNG_VA_SEPAY.md).
+
+- [Mã phiếu đối soát tự động](docs/HUONG_DAN_MA_DOI_SOAT_TU_DONG.md)
+
+- [Phiếu đối soát học phí PDF A4](docs/HUONG_DAN_PHIEU_DOI_SOAT_PDF.md)

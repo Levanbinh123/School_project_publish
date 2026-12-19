@@ -25,7 +25,7 @@ namespace SchoolProject.Servies
 
         Task<SettlementReviewViewModel?> GetSettlementReview(int id);
         Task<FeeSettlementEvidence?> GetSettlementEvidence(int id);
-        Task<FeeViewModel> ConfirmSettlement(int id, ConfirmCashFeeViewModel vm, string fileName, byte[] attachment);
+        Task<FeeViewModel> ConfirmSettlement(int id, ConfirmSettlementViewModel vm, string fileName, byte[] attachment, SePayVerificationViewModel? gatewayCheck = null);
 
         Task<bool> DeleteFee(
             int id);

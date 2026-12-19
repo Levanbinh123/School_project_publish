@@ -933,6 +933,9 @@ namespace SchoolProject.Servies
                 if (entity == null)
                     throw new Exception("Không tìm thấy lớp học phần.");
 
+                if (entity.Status == ClassSessionStatus.Cancelled)
+                    throw new FeeOperationException("Lớp đã được hủy, yêu cầu hoàn tiền đã được xử lý theo quy trình. Vui lòng tải lại.");
+
                 // 3. Chỉ cho phép hủy trước khi bắt đầu giảng dạy
                 var allowedStatuses = new[]
                 {
@@ -985,6 +988,9 @@ namespace SchoolProject.Servies
                     {
                         // Đã nhận tiền hoặc đang trong quy trình xử lý tiền
                         // Chỉ đánh dấu chờ hoàn tiền, không tự đánh dấu Refunded
+                        if (fee.FundsStatus != "RefundPending")
+                            await _audit.RecordFeeOperationAsync(fee.Id, FeeOperationAudit.RefundRequested, null,
+                                $"Phát sinh yêu cầu hoàn tiền do hủy lớp: fee={fee.Id}; class={id}.");
                         fee.FundsStatus = "RefundPending";
                         // Synchronize successful payment records with the refund obligation.
                         var sePayPaid = await _unitOfWork.GenericRepository<SePayPayment>()

@@ -29,10 +29,24 @@ namespace SchoolProject.Repositories.Migrations
                     b.Property<string>("ContentType").IsRequired().HasMaxLength(80).HasColumnType("varchar(80)");
                     b.Property<int>("SizeBytes").HasColumnType("int");
                     b.Property<byte[]>("Data").IsRequired().HasColumnType("mediumblob");
+                    b.Property<string>("StatementSnapshotJson").HasColumnType("longtext");
                     b.Property<DateTime>("CreatedAt").HasColumnType("datetime(6)");
                     b.HasKey("FeeId");
                     b.ToTable("FeeSettlementEvidences");
                 });
+            modelBuilder.Entity("SchoolProject.Models.StudentPaymentEvidence", b =>
+                {
+                    b.Property<int>("FeeId").ValueGeneratedNever().HasColumnType("int");
+                    b.Property<string>("FileName").IsRequired().HasMaxLength(150).HasColumnType("varchar(150)");
+                    b.Property<string>("ContentType").IsRequired().HasMaxLength(80).HasColumnType("varchar(80)");
+                    b.Property<int>("SizeBytes").HasColumnType("int");
+                    b.Property<byte[]>("Data").IsRequired().HasColumnType("mediumblob");
+                    b.Property<DateTime>("UploadedAt").HasColumnType("datetime(6)");
+                    b.Property<string>("UploadedByUserId").IsRequired().HasMaxLength(255).HasColumnType("varchar(255)");
+                    b.HasKey("FeeId");
+                    b.ToTable("StudentPaymentEvidences");
+                });
+
             modelBuilder.Entity("SchoolProject.Models.Faculty", b =>
                 {
                     b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("int");
@@ -638,6 +652,12 @@ namespace SchoolProject.Repositories.Migrations
                         .IsRequired()
                         .HasColumnType("longtext");
 
+                    b.Property<string>("ActorName").HasColumnType("longtext");
+                    b.Property<string>("ActorUserName").HasMaxLength(256).HasColumnType("varchar(256)");
+                    b.Property<int?>("FeeId").HasColumnType("int");
+                    b.Property<string>("FeeOperation").HasMaxLength(32).HasColumnType("varchar(32)");
+                    b.Property<int?>("PaymentId").HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
@@ -648,6 +668,7 @@ namespace SchoolProject.Repositories.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
+                    b.HasIndex("FeeId", "FeeOperation", "PaymentId");
 
                     b.ToTable("AuditLogs");
                 });
@@ -763,6 +784,9 @@ namespace SchoolProject.Repositories.Migrations
                         .IsUnique();
 
                     b.Property<string>("SettlementReference").HasMaxLength(80).HasColumnType("varchar(80)");
+                    b.Property<string>("SettlementCode").HasMaxLength(32).HasColumnType("varchar(32)");
+                    b.Property<string>("SettlementGatewayReference").HasMaxLength(200).HasColumnType("varchar(200)");
+                    b.HasIndex("SettlementCode").IsUnique();
 
                     b.ToTable("Fees");
                 });
@@ -1925,6 +1949,13 @@ namespace SchoolProject.Repositories.Migrations
                 {
                     b.HasOne("SchoolProject.Models.Fee", null).WithOne()
                         .HasForeignKey("SchoolProject.Models.FeeSettlementEvidence", "FeeId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("SchoolProject.Models.StudentPaymentEvidence", b =>
+                {
+                    b.HasOne("SchoolProject.Models.Fee", null).WithOne()
+                        .HasForeignKey("SchoolProject.Models.StudentPaymentEvidence", "FeeId")
                         .OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 #pragma warning restore 612, 618

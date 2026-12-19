@@ -150,6 +150,21 @@ namespace SchoolProject.Web.Area.Admin.Controller
             return result == null ? NotFound(new { message = "Không tìm thấy học phí." }) : Ok(result);
         }
 
+        [HttpGet("{id:int}/settlement-statement")]
+        public async Task<IActionResult> SettlementStatement(int id, [FromServices] IConfiguration configuration)
+        {
+            Response.Headers["Cache-Control"] = "no-store";
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            var review = await _feeService.GetSettlementReview(id);
+            if (review == null) return NotFound(new { message = "Không tìm thấy học phí." });
+            var statement = SettlementStatementPolicy.Build(review);
+            if (statement == null)
+                return Conflict(new { message = "Chưa có hồ sơ đối soát đầy đủ để xuất phiếu PDF. Vui lòng kiểm tra mã, chứng từ và lịch sử xác nhận." });
+            var pdf = SchoolProject.Web.Reports.SettlementStatementPdf.Render(statement,
+                configuration["Reports:InstitutionName"], configuration["Reports:InstitutionAddress"], DateTime.Now);
+            return File(pdf, "application/pdf", statement.Snapshot.Code + ".pdf");
+        }
+
         [HttpGet("{id:int}/settlement-evidence")]
         public async Task<IActionResult> SettlementEvidence(int id)
         {
@@ -165,8 +180,8 @@ namespace SchoolProject.Web.Area.Admin.Controller
         [Consumes("multipart/form-data")]
         [RequestSizeLimit(2 * 1024 * 1024 + 65536)]
         [RequestFormLimits(MultipartBodyLengthLimit = 2 * 1024 * 1024 + 65536)]
-        public async Task<IActionResult> ConfirmSettlement(int id, [FromForm] ConfirmCashFeeViewModel vm,
-            [FromForm] IFormFile? evidence, CancellationToken cancellationToken)
+        public async Task<IActionResult> ConfirmSettlement(int id, [FromForm] ConfirmSettlementViewModel vm,
+            [FromForm] IFormFile? evidence, [FromServices] SePayVerificationService verification, CancellationToken cancellationToken)
         {
             if (evidence == null || evidence.Length <= 0 ||
                 evidence.Length > SchoolProject.Utilities.SettlementEvidencePolicy.MaxBytes)
@@ -175,7 +190,14 @@ namespace SchoolProject.Web.Area.Admin.Controller
             await evidence.CopyToAsync(stream, cancellationToken);
             try
             {
-                var result = await _feeService.ConfirmSettlement(id, vm, evidence.FileName, stream.ToArray());
+                var bytes = stream.ToArray();
+                if (SchoolProject.Utilities.SettlementEvidencePolicy.Check(evidence.FileName, bytes) == null)
+                    return BadRequest(new { message = "Chứng từ không đúng định dạng PNG, JPG hoặc PDF." });
+                if (vm.Amount <= 0 || (vm.Reference?.Trim().Length ?? 0) > 80 || (vm.Reference?.Any(char.IsControl) ?? false))
+                    return BadRequest(new { message = "Nhập số tiền và mã chứng từ thực tế hợp lệ (nếu có)." });
+                // The service decides whether blank manual reference is allowed only after fresh server verification.
+                var gatewayCheck = await verification.VerifyForSettlementAsync(id, cancellationToken);
+                var result = await _feeService.ConfirmSettlement(id, vm, evidence.FileName, bytes, gatewayCheck);
                 return Ok(new { message = "Đã xác nhận đối soát khoản thu và lưu chứng từ.", data = result });
             }
             catch (FeeOperationException ex)

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -32,4 +32,9 @@
     <Folder Include="Area\Admin\Models\" />
   </ItemGroup>
 
+  <!-- Embedded, open-license Unicode fonts; no remote font or PDF service. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Reports/Fonts/*.ttf" LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Reports/Fonts/*.map" LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

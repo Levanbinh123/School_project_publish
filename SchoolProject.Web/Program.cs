@@ -20,7 +20,8 @@ using SchoolProject.Web.Infrastructure;
 using System.Text;
 using System.Threading.RateLimiting;
 
-var builder = WebApplication.CreateBuilder(args);
+var provisionAdmin = args.Contains(AdminProvisioning.Switch, StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(args.Where(a => a != AdminProvisioning.Switch).ToArray());
 var configuration = builder.Configuration;
 var isDevelopment = builder.Environment.IsDevelopment();
 
@@ -381,7 +382,18 @@ builder.Services.AddScoped<IMajorService, MajorService>();
 builder.Services.Configure<SePaySettings>(
     builder.Configuration.GetSection("SePay"));
 builder.Services.AddScoped<ISePayService, SePayService>();
+builder.Services.AddScoped<StudentPaymentEvidenceService>();
+builder.Services.AddHttpClient<SePayVerificationService>(client =>
+    client.Timeout = TimeSpan.FromSeconds(12))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 var app = builder.Build();
+if (provisionAdmin)
+{
+    // Explicit local/server operator command; never start listening for HTTP requests.
+    try { Environment.ExitCode = await AdminProvisioning.RunAsync(app.Services); }
+    finally { await app.DisposeAsync(); }
+    return;
+}
 
 // =========================
 // HTTP Pipeline

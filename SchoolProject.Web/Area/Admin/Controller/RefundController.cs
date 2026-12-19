@@ -36,47 +36,65 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
         return Ok(new { sepay, vnpay, cash });
     }
 
+    private sealed record HistoryRow(int Id, int FeeId, int StudentId, decimal Amount,
+        DateTime? PaidAt, DateTime? RefundedAt, string Status, string? Reference, string? RefundTransactionNo);
+
     [HttpGet("history")]
-    public IActionResult History(string provider = "sepay", int page = 1, int pageSize = 30)
+    public async Task<IActionResult> History(string provider = "sepay", int page = 1, int pageSize = 30)
     {
         if (page < 1 || page > 100000 || pageSize < 1 || pageSize > 100)
-            return BadRequest(new { message = "Invalid pagination." });
+            return BadRequest(new { message = "Bộ lọc không hợp lệ." });
+        if (provider is not ("sepay" or "vnpay" or "cash"))
+            return BadRequest(new { message = "Phương thức không hợp lệ." });
         var skip = (page - 1) * pageSize;
-        if (provider == "sepay")
-            return Ok(unitOfWork.GenericRepository<SePayPayment>().Query()
-                .Where(p => p.Status == "Refunded")
-                .OrderByDescending(p => p.RefundedAt).ThenByDescending(p => p.Id)
-                .Skip(skip).Take(pageSize)
-                .Select(p => new { p.Id, p.FeeId, p.StudentId, p.Amount, p.PaidAt, p.RefundedAt, p.Status, Reference = p.TransactionId, p.RefundTransactionNo }).ToList());
-        if (provider == "vnpay")
-            return Ok(unitOfWork.GenericRepository<VnPayPayment>().Query()
-                .Where(p => p.Status == "Refunded")
-                .OrderByDescending(p => p.RefundedAt).ThenByDescending(p => p.Id)
-                .Skip(skip).Take(pageSize)
-                .Select(p => new { p.Id, p.FeeId, p.StudentId, p.Amount, p.PaidAt, p.RefundedAt, p.Status, Reference = p.TransactionNo, p.RefundTransactionNo }).ToList());
-        if (provider == "cash")
+        var rows = provider switch
         {
-            var rows = unitOfWork.GenericRepository<Fee>().Query()
+            "sepay" => await unitOfWork.GenericRepository<SePayPayment>().Query()
+                .Where(p => p.Status == "Refunded")
+                .OrderByDescending(p => p.RefundedAt).ThenByDescending(p => p.Id)
+                .Skip(skip).Take(pageSize)
+                .Select(p => new HistoryRow(p.Id, p.FeeId, p.StudentId, p.Amount, p.PaidAt,
+                    p.RefundedAt, p.Status, p.TransactionId, p.RefundTransactionNo)).ToListAsync(),
+            "vnpay" => await unitOfWork.GenericRepository<VnPayPayment>().Query()
+                .Where(p => p.Status == "Refunded")
+                .OrderByDescending(p => p.RefundedAt).ThenByDescending(p => p.Id)
+                .Skip(skip).Take(pageSize)
+                .Select(p => new HistoryRow(p.Id, p.FeeId, p.StudentId, p.Amount, p.PaidAt,
+                    p.RefundedAt, p.Status, p.TransactionNo, p.RefundTransactionNo)).ToListAsync(),
+            _ => await unitOfWork.GenericRepository<Fee>().Query()
                 .Where(f => f.PaymentMethod == "CASH" && f.FundsStatus == "Refunded")
                 .OrderByDescending(f => f.RefundedAt).ThenByDescending(f => f.Id)
                 .Skip(skip).Take(pageSize)
-                .Select(f => new { f.Id, FeeId = f.Id, f.StudentId, Amount = f.TotalAmount,
-                    f.PaidAt, f.RefundedAt, Status = "Refunded", Reference = f.TransactionId }).ToList();
-            return Ok(rows.Select(row =>
+                .Select(f => new HistoryRow(f.Id, f.Id, f.StudentId, f.TotalAmount, f.PaidAt,
+                    f.RefundedAt, "Refunded", f.TransactionId, null)).ToListAsync()
+        };
+        var feeIds = rows.Select(r => r.FeeId).Distinct().ToArray();
+        var operation = FeeOperationAudit.RefundOperation(provider);
+        var actions = feeIds.Length == 0 ? new List<AuditLog>() :
+            await unitOfWork.GenericRepository<AuditLog>().Query()
+                .Where(a => a.FeeId.HasValue && feeIds.Contains(a.FeeId.Value) && a.FeeOperation == operation)
+                .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).ToListAsync();
+        return Ok(rows.Select(row =>
+        {
+            var auditRow = actions.FirstOrDefault(a => a.FeeId == row.FeeId && a.PaymentId == row.Id);
+            var reference = row.RefundTransactionNo;
+            if (provider == "cash")
             {
+                // Preserve compatibility with original cash refund audit records.
                 var prefix = $"Hoàn tiền mặt: fee={row.Id};";
-                var action = unitOfWork.GenericRepository<AuditLog>().Query()
+                var action = auditRow?.Action ?? unitOfWork.GenericRepository<AuditLog>().Query()
                     .Where(a => a.Action.StartsWith(prefix))
                     .OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
                     .Select(a => a.Action).FirstOrDefault();
                 const string marker = "; reference=";
                 var index = action?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
-                return new { row.Id, row.FeeId, row.StudentId, row.Amount, row.PaidAt,
-                    row.RefundedAt, row.Status, row.Reference,
-                    RefundTransactionNo = index < 0 ? null : action![(index + marker.Length)..] };
-            }).ToList());
-        }
-        return BadRequest(new { message = "Invalid provider." });
+                reference = index < 0 ? null : action![(index + marker.Length)..];
+            }
+            return new { row.Id, row.FeeId, row.StudentId, row.Amount, row.PaidAt, row.RefundedAt,
+                row.Status, row.Reference, RefundTransactionNo = reference,
+                ConfirmedBy = auditRow == null ? null : new SchoolProject.ViewModels.FeeOperationViewModel(
+                    operation, row.FeeId, row.Id, auditRow.UserId, auditRow.ActorUserName, auditRow.ActorName, auditRow.CreatedAt) };
+        }).ToList());
     }
 
     // Records an externally completed refund; never initiates a bank transfer.
@@ -95,6 +113,9 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
         if (fee == null) return NotFound();
         if (provider == "cash")
         {
+            if (paymentId == feeId && fee.PaymentMethod == "CASH" && fee.FundsStatus == "Refunded")
+                return Conflict(new { message = await FeeOperationAudit.AlreadyProcessedAsync(unitOfWork, feeId,
+                    FeeOperationAudit.RefundCash, paymentId, "xác nhận hoàn tiền") });
             if (paymentId != feeId || fee.PaymentMethod != "CASH" || fee.FundsStatus != "RefundPending" ||
                 fee.PaidAt == null || fee.TotalAmount != vm.Amount)
                 return Conflict(new { message = "Khoản tiền mặt không đủ điều kiện hoàn hoặc số tiền không khớp." });
@@ -102,7 +123,7 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
             fee.Status = "Cancelled";
             fee.RefundedAt = DateTime.Now;
             // Original collection receipt stays in TransactionId. Refund reference is retained in AuditLogs.
-            audit.Record($"Hoàn tiền mặt: fee={feeId}; amount={vm.Amount}; reference={reference}");
+            await audit.RecordFeeOperationAsync(feeId, FeeOperationAudit.RefundCash, paymentId, $"Hoàn tiền mặt: fee={feeId}; amount={vm.Amount}; reference={reference}");
             await unitOfWork.SaveAsync();
             await transaction.CommitAsync();
             return Ok(new { message = "Đã ghi nhận hoàn tiền mặt.", feeId, paymentId, provider });
@@ -112,14 +133,17 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
         var referenceUsed = provider == "sepay"
             ? unitOfWork.GenericRepository<SePayPayment>().Query().Any(p => p.RefundTransactionNo == reference)
             : unitOfWork.GenericRepository<VnPayPayment>().Query().Any(p => p.RefundTransactionNo == reference);
-        if (referenceUsed) return Conflict(new { message = "Refund reference already used." });
         var now = DateTime.Now;
         if (provider == "sepay")
         {
             var p = sepay.SingleOrDefault(x => x.Id == paymentId && x.StudentId == fee.StudentId);
             if (p == null) return NotFound();
+            if (p.Status == "Refunded")
+                return Conflict(new { message = await FeeOperationAudit.AlreadyProcessedAsync(unitOfWork, feeId,
+                    FeeOperationAudit.RefundOperation(provider), paymentId, "xác nhận hoàn tiền") });
             if (p.Status != "RefundPending" || p.PaidAt == null || p.Amount != vm.Amount)
-                return Conflict(new { message = "Payment is not eligible for this refund." });
+                return Conflict(new { message = "Giao dịch không đủ điều kiện hoàn tiền hoặc số tiền không khớp." });
+            if (referenceUsed) return Conflict(new { message = "Mã chứng từ hoàn tiền đã được sử dụng." });
             p.Status = "Refunded";
             p.RefundedAt = now;
             p.RefundTransactionNo = reference;
@@ -128,8 +152,12 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
         {
             var p = vnpay.SingleOrDefault(x => x.Id == paymentId && x.StudentId == fee.StudentId);
             if (p == null) return NotFound();
+            if (p.Status == "Refunded")
+                return Conflict(new { message = await FeeOperationAudit.AlreadyProcessedAsync(unitOfWork, feeId,
+                    FeeOperationAudit.RefundOperation(provider), paymentId, "xác nhận hoàn tiền") });
             if (p.Status != "RefundPending" || p.PaidAt == null || p.Amount != vm.Amount)
-                return Conflict(new { message = "Payment is not eligible for this refund." });
+                return Conflict(new { message = "Giao dịch không đủ điều kiện hoàn tiền hoặc số tiền không khớp." });
+            if (referenceUsed) return Conflict(new { message = "Mã chứng từ hoàn tiền đã được sử dụng." });
             p.Status = "Refunded";
             p.RefundedAt = now;
             p.RefundTransactionNo = reference;
@@ -144,12 +172,12 @@ public class RefundController(IUnitOfWork unitOfWork, IAuditService audit) : Con
             fee.Status = "Cancelled";
             fee.RefundedAt = now;
         }
-        audit.Record($"Refund confirmed: provider={provider}; fee={feeId}; payment={paymentId}; amount={vm.Amount}; reference={reference}");
+        await audit.RecordFeeOperationAsync(feeId, FeeOperationAudit.RefundOperation(provider), paymentId, $"Refund confirmed: provider={provider}; fee={feeId}; payment={paymentId}; amount={vm.Amount}; reference={reference}");
         try { await unitOfWork.SaveAsync(); }
         catch (DbUpdateException ex) when (ex.InnerException is MySqlConnector.MySqlException { Number: 1062 })
         {
             await transaction.RollbackAsync();
-            return Conflict(new { message = "Duplicate refund reference or conflicting data." });
+            return Conflict(new { message = "Mã chứng từ hoàn tiền đã được sử dụng hoặc dữ liệu vừa thay đổi. Vui lòng tải lại." });
         }
         await transaction.CommitAsync();
         return Ok(new { message = "Refund confirmation recorded.", feeId, paymentId, provider });

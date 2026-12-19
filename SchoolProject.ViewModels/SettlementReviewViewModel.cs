@@ -15,4 +15,7 @@ public class SettlementReviewViewModel
     public string? BlockReason { get; set; }
     public List<SettlementTransactionViewModel> Transactions { get; set; } = new();
     public SettlementEvidenceViewModel? Evidence { get; set; }
+    public bool CanDownloadStatement { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? StatementSnapshotJson { get; set; }
 }
