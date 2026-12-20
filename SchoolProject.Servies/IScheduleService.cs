@@ -19,7 +19,7 @@ namespace SchoolProject.Servies
         Task Update(int id, CreateScheduleViewModel vm);
 
         Task Delete(int id);
-        Task<List<ScheduleViewModel>> GetStudentScheduleByUserId(string userId);
+        Task<List<ScheduleViewModel>> GetStudentScheduleByUserId(string userId, bool includeHistory = false);
 
         Task<List<ScheduleViewModel>> GetTeacherScheduleByUserId(string userId);
     }

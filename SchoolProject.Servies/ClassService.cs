@@ -38,9 +38,9 @@ namespace SchoolProject.Servies
             if (session == null)
                 throw new Exception("Không tìm thấy học kỳ.");
 
-            if (session.Status.ToString() == "Completed")
+            if (session.Status == SessionStatus.Completed || session.End.Date < DateTime.Today)
                 throw new Exception(
-                    "Học kỳ đã hoàn thành, không thể tiếp tục thao tác.");
+                    "Học kỳ đã kết thúc hoặc hết hạn, không thể tiếp tục thao tác.");
 
             if (session.AcademicYearInfo == null)
                 throw new Exception("Không tìm thấy năm học của học kỳ.");

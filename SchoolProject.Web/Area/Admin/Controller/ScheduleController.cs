@@ -175,7 +175,7 @@ namespace SchoolProject.Web.Controllers
         // =========================================
         [HttpGet("my")]
         [Authorize(Roles = "Student")]
-        public async Task<IActionResult> GetMyStudentSchedule()
+        public async Task<IActionResult> GetMyStudentSchedule([FromQuery] bool includeHistory = false)
         {
             var userId = User.FindFirstValue(
                 ClaimTypes.NameIdentifier);
@@ -191,7 +191,7 @@ namespace SchoolProject.Web.Controllers
             try
             {
                 var result = await _scheduleService
-                    .GetStudentScheduleByUserId(userId);
+                    .GetStudentScheduleByUserId(userId, includeHistory);
 
                 return Ok(result);
             }

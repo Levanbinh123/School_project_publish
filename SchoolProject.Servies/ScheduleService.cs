@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.EntityFrameworkCore;
 using System.Threading.Tasks;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
@@ -18,60 +19,53 @@ namespace SchoolProject.Servies
             _unitOfWork = unitOfWork;
         }
 
-        // =========================================
-        // GET ALL
-        // =========================================
-        public async Task<List<ScheduleViewModel>> GetAll()
+        // Lớp đã xác nhận có thể được xếp trước ngày học đầu tiên.
+        // Ngày cuối của lớp và học kỳ vẫn được tính trọn ngày.
+        private IQueryable<ClassSession> TimetableClasses()
         {
-            // Lấy các lớp học phần chưa bị hủy
-            var validClassSessionIds = (await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAllAsync())
-                .Where(x => x.Status != ClassSessionStatus.Cancelled)
-                .Select(x => x.Id)
-                .ToHashSet();
-
-            // Chỉ lấy lịch thuộc lớp học phần hợp lệ
-            var schedules = (await _unitOfWork
-                .GenericRepository<Schedule>()
-                .GetAllAsync())
-                .Where(x => validClassSessionIds.Contains(x.ClassSessionId))
-                .ToList();
-
-            var result = new List<ScheduleViewModel>();
-
-            foreach (var schedule in schedules)
-            {
-                result.Add(await MapToViewModel(schedule));
-            }
-
-            return result;
+            var today = DateTime.Today;
+            return _unitOfWork.GenericRepository<ClassSession>().Query()
+                .Where(c => (c.Status == ClassSessionStatus.Confirmed ||
+                             c.Status == ClassSessionStatus.InProgress) &&
+                    c.EndDate >= today &&
+                    (c.Session.Status == SessionStatus.Active ||
+                     c.Session.Status == SessionStatus.Planned) &&
+                    c.Session.End >= today &&
+                    c.Session.AcademicYearInfo != null &&
+                    c.Session.AcademicYearInfo.IsCurrent &&
+                    c.Session.AcademicYearInfo.Status == AcademicYearStatus.Active);
         }
 
-        // =========================================
-        // GET BY ID
-        // =========================================
-        public async Task<ScheduleViewModel?> GetById(int id)
+        private IQueryable<ScheduleViewModel> SchedulesFor(IQueryable<ClassSession> classes)
         {
-            var schedule = await _unitOfWork
-                .GenericRepository<Schedule>()
-                .GetByIdAsync(x => x.Id == id);
-
-            if (schedule == null)
-                return null;
-
-            var classSession = await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetByIdAsync(x => x.Id == schedule.ClassSessionId);
-
-            if (classSession == null ||
-                classSession.Status == ClassSessionStatus.Cancelled)
-            {
-                return null;
-            }
-
-            return await MapToViewModel(schedule);
+            var ids = classes.Select(c => c.Id);
+            return _unitOfWork.GenericRepository<Schedule>().Query()
+                .Where(s => ids.Contains(s.ClassSessionId))
+                .OrderBy(s => s.Day).ThenBy(s => s.StartTime)
+                .Select(s => new ScheduleViewModel
+                {
+                    Id = s.Id,
+                    ClassSessionId = s.ClassSessionId,
+                    SubjectId = s.ClassSession.SubjectId,
+                    SubjectName = s.ClassSession.Subject == null ? null : s.ClassSession.Subject.Name,
+                    ClassId = s.ClassSession.ClassId,
+                    ClassName = s.ClassSession.Class.Name,
+                    TeacherId = s.ClassSession.HomeroomTeacherId,
+                    TeacherName = s.ClassSession.HomeroomTeacher == null
+                        ? null : s.ClassSession.HomeroomTeacher.LastName,
+                    Day = s.Day,
+                    StartTime = s.StartTime,
+                    EndTime = s.EndTime,
+                    StartDate = s.ClassSession.StartDate,
+                    EndDate = s.ClassSession.EndDate
+                });
         }
+
+        public Task<List<ScheduleViewModel>> GetAll() =>
+            SchedulesFor(TimetableClasses()).ToListAsync();
+
+        public Task<ScheduleViewModel?> GetById(int id) =>
+            SchedulesFor(TimetableClasses()).FirstOrDefaultAsync(s => s.Id == id);
 
         // =========================================
         // ADD
@@ -273,11 +267,6 @@ namespace SchoolProject.Servies
             _unitOfWork.Save();
         }
 
-        // =========================================
-        // MAP SCHEDULE TO VIEWMODEL
-        // Lấy thông tin môn, lớp và giáo viên
-        // thông qua ClassSession
-        // =========================================
         private static bool DatesOverlapOnDay(ClassSession a, ClassSession b, DayOfWeek day)
         {
             var start = a.StartDate.Date > b.StartDate.Date ? a.StartDate.Date : b.StartDate.Date;
@@ -287,10 +276,9 @@ namespace SchoolProject.Servies
 
         private async Task EnsureScheduleEditable(Schedule schedule)
         {
-            var session = await _unitOfWork.GenericRepository<ClassSession>()
-                .GetByIdAsync(x => x.Id == schedule.ClassSessionId);
-            if (session == null || session.Status != ClassSessionStatus.Confirmed)
-                throw new Exception("Chỉ được sửa hoặc xóa lịch của lớp đã xác nhận.");
+            if (!await TimetableClasses().AnyAsync(c => c.Id == schedule.ClassSessionId &&
+                    c.Status == ClassSessionStatus.Confirmed))
+                throw new Exception("Chỉ được sửa hoặc xóa lịch của lớp đã xác nhận trong học kỳ còn hiệu lực.");
             if (_unitOfWork.GenericRepository<Attendance>().Query().Any(x => x.ScheduleId == schedule.Id))
                 throw new Exception("Không được sửa hoặc xóa lịch đã có điểm danh.");
         }
@@ -317,60 +305,6 @@ namespace SchoolProject.Servies
                 && DatesOverlapOnDay(target, other, day)))
                 throw new Exception("Lịch học trùng với môn khác của sinh viên đã đăng ký.");
             await Task.CompletedTask;
-        }
-
-        private async Task<ScheduleViewModel> MapToViewModel(
-            Schedule schedule)
-        {
-            var classSession = await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetByIdAsync(x => x.Id == schedule.ClassSessionId);
-
-            if (classSession == null)
-            {
-                throw new Exception(
-                    $"Không tìm thấy ClassSession ID " +
-                    $"{schedule.ClassSessionId}.");
-            }
-
-            var classEntity = await _unitOfWork
-                .GenericRepository<Class>()
-                .GetByIdAsync(x => x.Id == classSession.ClassId);
-
-            var subject = await _unitOfWork
-                .GenericRepository<Subject>()
-                .GetByIdAsync(x => x.Id == classSession.SubjectId);
-
-            Teacher? teacher = null;
-
-            if (classSession.HomeroomTeacherId.HasValue)
-            {
-                teacher = await _unitOfWork
-                    .GenericRepository<Teacher>()
-                    .GetByIdAsync(
-                        x => x.Id == classSession.HomeroomTeacherId.Value);
-            }
-
-            return new ScheduleViewModel
-            {
-                Id = schedule.Id,
-                ClassSessionId = schedule.ClassSessionId,
-
-                SubjectId = classSession.SubjectId,
-                SubjectName = subject?.Name,
-
-                ClassId = classSession.ClassId,
-                ClassName = classEntity?.Name,
-
-                TeacherId = classSession.HomeroomTeacherId,
-                TeacherName = teacher?.LastName,
-
-                Day = schedule.Day,
-                StartTime = schedule.StartTime,
-                EndTime = schedule.EndTime,
-                StartDate=classSession.StartDate,
-                EndDate=classSession.EndDate,
-            };
         }
 
         // =========================================
@@ -477,24 +411,10 @@ namespace SchoolProject.Servies
         private async Task<ClassSession> ValidateReferences(
             CreateScheduleViewModel vm)
         {
-            // 1. Kiểm tra ClassSession có tồn tại không
-            var classSession = await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetByIdAsync(x => x.Id == vm.ClassSessionId);
-
-            if (classSession == null)
-            {
-                throw new Exception(
-                    "Không tìm thấy ClassSession.");
-            }
-
-            // 2. Chỉ cho phép tạo/cập nhật TKB khi lớp đã Confirmed
-            if (classSession.Status != ClassSessionStatus.Confirmed)
-            {
-                throw new Exception(
-                    "Chỉ được tạo hoặc cập nhật thời khóa biểu " +
-                   "khi lớp học phần đã được xác nhận.");
-            }
+            var classSession = await TimetableClasses()
+                .FirstOrDefaultAsync(c => c.Id == vm.ClassSessionId);
+            if (classSession == null || classSession.Status != ClassSessionStatus.Confirmed)
+                throw new Exception("Chỉ được xếp lịch cho lớp đã xác nhận trong học kỳ còn hiệu lực.");
 
             // 3. Kiểm tra lớp học có tồn tại không
             var classEntity = await _unitOfWork
@@ -514,7 +434,7 @@ namespace SchoolProject.Servies
         // STUDENT: GET MY SCHEDULE
         // =========================================
         public async Task<List<ScheduleViewModel>>
-            GetStudentScheduleByUserId(string userId)
+            GetStudentScheduleByUserId(string userId, bool includeHistory = false)
         {
             if (string.IsNullOrWhiteSpace(userId))
             {
@@ -535,66 +455,18 @@ namespace SchoolProject.Servies
                     "Tài khoản này chưa được liên kết với học sinh.");
             }
 
-            // 2. Lấy các đăng ký của học sinh
-            var enrolls = await _unitOfWork
-                .GenericRepository<Enroll>()
-                .GetAllAsync();
+            // Lịch sử điểm danh vẫn cần mã lịch cũ, chỉ trong các lớp của chính sinh viên.
+            var classes = includeHistory
+                ? _unitOfWork.GenericRepository<ClassSession>().Query()
+                    .Where(c => c.Status != ClassSessionStatus.Cancelled)
+                : TimetableClasses();
 
-            // Chỉ lấy đăng ký đã được duyệt hoặc đã hoàn thành
-            var classSessionIds = enrolls
-                .Where(x =>
-                    x.StudentId == student.Id &&
-                    x.ClassSessionId.HasValue &&
-                    (x.Status == EnrollStatus.Approved ||
-                     x.Status == EnrollStatus.Completed || x.Status == EnrollStatus.Failed))
-                .Select(x => x.ClassSessionId!.Value)
-                .Distinct()
-                .ToList();
-
-            if (!classSessionIds.Any())
-            {
-                return new List<ScheduleViewModel>();
-            }
-
-            // 3. Lấy các lớp học phần hợp lệ
-            var classSessions = await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAllAsync();
-
-            var validClassSessionIds = classSessions
-                .Where(x =>
-                    classSessionIds.Contains(x.Id) &&
-                    x.Status != ClassSessionStatus.Cancelled)
-                .Select(x => x.Id)
-                .ToList();
-
-            if (!validClassSessionIds.Any())
-            {
-                return new List<ScheduleViewModel>();
-            }
-
-            // 4. Lấy lịch học của các lớp học phần đó
-            var schedules = await _unitOfWork
-                .GenericRepository<Schedule>()
-                .GetAllAsync();
-
-            var mySchedules = schedules
-                .Where(x => validClassSessionIds.Contains(x.ClassSessionId))
-                .OrderBy(x => x.Day)
-                .ThenBy(x => x.StartTime)
-                .ToList();
-
-            // 5. Chuyển sang ScheduleViewModel
-            var result = new List<ScheduleViewModel>();
-
-            foreach (var schedule in mySchedules)
-            {
-                result.Add(await MapToViewModel(schedule));
-            }
-
-            return result;
+            var enrolled = classes.Where(c => c.Enrolls.Any(e =>
+                e.StudentId == student.Id &&
+                (e.Status == EnrollStatus.Approved ||
+                 e.Status == EnrollStatus.Completed || e.Status == EnrollStatus.Failed)));
+            return await SchedulesFor(enrolled).ToListAsync();
         }
-
 
         // =========================================
         // TEACHER: GET MY TEACHING SCHEDULE
@@ -619,43 +491,8 @@ namespace SchoolProject.Servies
                     "Tài khoản này chưa được liên kết với giáo viên.");
             }
 
-            // 2. Lấy các ClassSession được phân công cho giáo viên
-            var classSessions = await _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAllAsync();
-
-            var myClassSessionIds = classSessions
-                .Where(x =>
-                    x.HomeroomTeacherId == teacher.Id &&
-                    x.Status != ClassSessionStatus.Cancelled)
-                .Select(x => x.Id)
-                .ToList();
-
-            if (!myClassSessionIds.Any())
-            {
-                return new List<ScheduleViewModel>();
-            }
-
-            // 3. Lấy lịch dạy
-            var schedules = await _unitOfWork
-                .GenericRepository<Schedule>()
-                .GetAllAsync();
-
-            var mySchedules = schedules
-                .Where(x => myClassSessionIds.Contains(x.ClassSessionId))
-                .OrderBy(x => x.Day)
-                .ThenBy(x => x.StartTime)
-                .ToList();
-
-            // 4. Chuyển sang ScheduleViewModel
-            var result = new List<ScheduleViewModel>();
-
-            foreach (var schedule in mySchedules)
-            {
-                result.Add(await MapToViewModel(schedule));
-            }
-
-            return result;
+            var assigned = TimetableClasses().Where(c => c.HomeroomTeacherId == teacher.Id);
+            return await SchedulesFor(assigned).ToListAsync();
         }
     }
 }
