@@ -63,6 +63,9 @@ namespace SchoolProject.Web.Area.Admin.Controller
 
         private IActionResult HandleError(Exception ex)
         {
+            if (ex is RegistrationConflictException)
+                return Conflict(new { success = false, message = ex.Message });
+
             if (ex is UnauthorizedAccessException)
             {
                 return Unauthorized(new

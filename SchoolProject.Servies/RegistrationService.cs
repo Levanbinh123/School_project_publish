@@ -2,9 +2,13 @@ using Microsoft.EntityFrameworkCore;
 using SchoolProject.Models;
 using SchoolProject.Repositories;
 using SchoolProject.ViewModels;
+using static SchoolProject.Servies.StudyAttemptHistory;
 
 namespace SchoolProject.Servies
 {
+    public sealed class RegistrationConflictException(string message)
+        : InvalidOperationException(message) { }
+
     public class RegistrationService : IRegistrationService
     {
         private readonly IUnitOfWork _unitOfWork;
@@ -22,14 +26,9 @@ namespace SchoolProject.Servies
             if (curriculum == null) throw new InvalidOperationException("Invalid student curriculum.");
             return curriculum.Subjects.ToDictionary(x => x.SubjectId, x => x.YearLevel);
         }
-        private async Task<HashSet<int>> PassedSubjects(int studentId)
-        {
-            var ids = await _unitOfWork.GenericRepository<Enroll>().Query()
-                .Where(x => x.StudentId == studentId && x.Status == EnrollStatus.Completed &&
-                    x.StudentScores.Any(score => score.IsFinalized && score.GPA >= 1.0))
-                .Select(x => x.SubjectId).Distinct().ToListAsync();
-            return ids.ToHashSet();
-        }
+
+        private async Task<Dictionary<int, PreviousResult>> PreviousResults(int studentId, Session term)
+            => Best(await LoadAsync(_unitOfWork, studentId, term.Start));
 
         private static bool HoldsSeat(Enroll enroll)
         {
@@ -152,7 +151,8 @@ namespace SchoolProject.Servies
             var candidateSchedules = (await GetSchedulesAsync(classSessionIds))
                 .ToLookup(x => x.ClassSessionId);
 
-            var passed = await PassedSubjects(studentId);
+            var history = await PreviousResults(studentId, session);
+            unavailableSubjectIds.UnionWith(history.Values.Where(r => r.IsMaximum).Select(r => r.SubjectId));
             var prerequisites = (await _unitOfWork.GenericRepository<SubjectPrerequisite>().Query().ToListAsync()).ToLookup(x => x.SubjectId, x => x.RequiredSubjectId);
             var result = new List<ClassSessionViewModel>();
 
@@ -179,7 +179,7 @@ namespace SchoolProject.Servies
                 if (curriculumYears != null ? (!curriculumYears.TryGetValue(classSession.SubjectId, out var year) || year > student.YearLevel) : (majorSubject == null || majorSubject.YearLevel > student.YearLevel))
                     continue;
 
-                if (prerequisites[classSession.SubjectId].Any(id => !passed.Contains(id)))
+                if (prerequisites[classSession.SubjectId].Any(id => history.GetValueOrDefault(id)?.Passed != true))
                     continue;
 
                 if (unavailableSubjectIds.Contains(classSession.SubjectId))
@@ -201,11 +201,19 @@ namespace SchoolProject.Servies
                 result.Add(new ClassSessionViewModel
                 {
                     Id = classSession.Id,
+                    Attempt = AttemptFor(history.GetValueOrDefault(classSession.SubjectId)),
                     ClassId = classSession.ClassId,
                     ClassName = classSession.Class?.Name,
                     SubjectId = classSession.SubjectId,
                     SubjectName = classSession.Subject.Name,
                     SessionId = classSession.SessionId,
+                    EnrolledCount = actualCount,
+                    MaxStudents = classSession.MaxStudents,
+                    RegistrationStart = classSession.RegistrationStart,
+                    RegistrationEnd = classSession.RegistrationEnd,
+                    StartDate = classSession.StartDate,
+                    EndDate = classSession.EndDate,
+                    Status = classSession.Status,
                     HomeroomTeacherId = classSession.HomeroomTeacherId,
                     HomeroomTeacherName = classSession.HomeroomTeacher == null
                         ? null
@@ -280,14 +288,16 @@ namespace SchoolProject.Servies
 
             var subject = classSession.Subject;
             var session = classSession.Session;
+            // Kiểm tra lại sau khi khóa sinh viên, trước khi thay đổi đăng ký hoặc học phí.
+            var history = await PreviousResults(studentId, session);
+            if (history.GetValueOrDefault(subject.Id)?.IsMaximum == true)
+                throw new RegistrationConflictException(
+                    "Bạn đã đạt điểm A ở môn này nên không thể đăng ký học cải thiện.");
+
             var required = await _unitOfWork.GenericRepository<SubjectPrerequisite>().Query()
                 .Where(x => x.SubjectId == subject.Id).Select(x => x.RequiredSubjectId).ToListAsync();
-            if (required.Count > 0)
-            {
-                var passed = await PassedSubjects(studentId);
-                if (required.Any(id => !passed.Contains(id)))
-                    throw new Exception("Sinh viên chưa hoàn thành môn học tiên quyết.");
-            }
+            if (required.Any(id => history.GetValueOrDefault(id)?.Passed != true))
+                throw new Exception("Sinh viên chưa hoàn thành môn học tiên quyết.");
 
             if (session.Status != SessionStatus.Active || session.IsAcademicYearClosed)
                 throw new Exception("Học kỳ không còn mở đăng ký.");
@@ -326,7 +336,7 @@ namespace SchoolProject.Servies
             {
                 if (existingEnroll.Status != EnrollStatus.Dropped &&
                     existingEnroll.Status != EnrollStatus.PaymentExpired)
-                    throw new Exception("Sinh viên đã đăng ký môn học này.");
+                    throw new RegistrationConflictException("Bạn đã đăng ký môn này trong học kỳ hiện tại.");
 
                 if (existingEnroll.Attendances.Any() || existingEnroll.StudentScores.Any())
                     throw new Exception("Không thể đăng ký lại vì đăng ký cũ đã phát sinh điểm danh hoặc điểm số.");
@@ -472,10 +482,10 @@ namespace SchoolProject.Servies
             if (!studentExists)
                 throw new Exception("Không tìm thấy sinh viên.");
 
-            var sessionExists = _unitOfWork.GenericRepository<Session>()
-                .Exists(x => x.Id == sessionId);
+            var session = await _unitOfWork.GenericRepository<Session>()
+                .GetByIdAsync(x => x.Id == sessionId);
 
-            if (!sessionExists)
+            if (session == null)
                 throw new Exception("Không tìm thấy Session.");
 
             var enrolls = await _unitOfWork.GenericRepository<Enroll>()
@@ -487,7 +497,12 @@ namespace SchoolProject.Servies
                         .Include(x => x.ClassSession).ThenInclude(x => x!.HomeroomTeacher),
                     filter: x => x.StudentId == studentId && x.SessionId == sessionId&&x.Status != EnrollStatus.Dropped&&x.Status!=EnrollStatus.PaymentExpired);
 
-            return enrolls.Select(x => new EnrollViewModel(x)).ToList();
+            if (!enrolls.Any()) return new List<EnrollViewModel>();
+            var history = await PreviousResults(studentId, session);
+            return enrolls.Select(x => new EnrollViewModel(x)
+            {
+                Attempt = AttemptFor(history.GetValueOrDefault(x.SubjectId))
+            }).ToList();
         }
 
         // ============================================================

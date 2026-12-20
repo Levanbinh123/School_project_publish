@@ -4,6 +4,8 @@ namespace SchoolProject.Servies
 {
     public interface IStudentScoreService
     {
+        Task<List<TeacherClassSessionViewModel>> GetCurrentScoreClasses(string userId);
+
         // Giáo viên xem điểm tổng kết
         Task<List<StudentScoreViewModel>> GetTeacherScores(string userId);
 

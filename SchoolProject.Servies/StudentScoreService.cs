@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using SchoolProject.Utilities;
 
 using SchoolProject.Models;
@@ -15,6 +16,36 @@ namespace SchoolProject.Servies
             _unitOfWork = unitOfWork;
         }
 
+        // Giảng viên cần chốt điểm sau buổi học cuối. Học kỳ còn Active
+        // cho tới khi Admin kết thúc kỳ, kể cả khi đã qua ngày học cuối.
+        private IQueryable<ClassSession> CurrentScoreClasses(int teacherId)
+        {
+            return _unitOfWork.GenericRepository<ClassSession>().Query()
+                .Where(c => c.HomeroomTeacherId == teacherId &&
+                    c.Status != ClassSessionStatus.Cancelled &&
+                    c.Session.Status == SessionStatus.Active &&
+                    !c.Session.IsAcademicYearClosed &&
+                    c.Session.AcademicYearInfo != null &&
+                    c.Session.AcademicYearInfo.IsCurrent &&
+                    c.Session.AcademicYearInfo.Status == AcademicYearStatus.Active);
+        }
+
+        public Task<List<TeacherClassSessionViewModel>> GetCurrentScoreClasses(string userId)
+        {
+            var teacher = GetTeacher(userId);
+            return CurrentScoreClasses(teacher.Id)
+                .OrderBy(c => c.Subject!.Name).ThenBy(c => c.Id)
+                .Select(c => new TeacherClassSessionViewModel
+                {
+                    Id = c.Id, SessionId = c.SessionId,
+                    SubjectId = c.SubjectId, SubjectName = c.Subject!.Name,
+                    ClassId = c.ClassId, ClassName = c.Class.Name,
+                    TeacherId = teacher.Id, TeacherName = teacher.FirstName + " " + teacher.LastName,
+                    Start = c.Session.Start, End = c.Session.End,
+                    HasAttendance = c.HasAttendance
+                }).ToListAsync();
+        }
+
         // ============================================================
         // TEACHER - GET ELIGIBLE ENROLLS
         // ============================================================
@@ -24,51 +55,16 @@ namespace SchoolProject.Servies
         {
             var teacher = GetTeacher(userId);
 
-            // Chỉ lấy lớp của giáo viên và không bị hủy.
-            var classSessions = _unitOfWork
-                .GenericRepository<ClassSession>()
-                .GetAll()
-                .Where(x =>
-                    x.HomeroomTeacherId == teacher.Id &&
-                    x.Status != ClassSessionStatus.Cancelled)
-                .ToList();
-
-            var classSessionIds = classSessions
-                .Select(x => x.Id)
-                .ToHashSet();
-
-            // Chỉ lấy sinh viên Approved chưa có bảng điểm.
-            var enrolls = _unitOfWork
-                .GenericRepository<Enroll>()
-                .GetAll()
-                .Where(x =>
-                    x.ClassSessionId.HasValue &&
-                    classSessionIds.Contains(x.ClassSessionId.Value) &&
-                    x.Status == EnrollStatus.Approved)
-                .ToList();
-
-            var existingEnrollIds = _unitOfWork
-                .GenericRepository<StudentScore>()
-                .GetAll()
-                .Select(x => x.EnrollId)
-                .ToHashSet();
-
-            return enrolls
-                .Where(x => !existingEnrollIds.Contains(x.Id))
-                .Select(x =>
-                {
-                    var classSession = classSessions.First(
-                        cs => cs.Id == x.ClassSessionId!.Value);
-
-                    return new TeacherEligibleEnrollViewModel
-                    {
-                        EnrollId = x.Id,
-                        StudentId = x.StudentId,
-                        SubjectId = classSession.SubjectId,
-                        ClassSessionId = classSession.Id
-                    };
-                })
-                .ToList();
+            var classes = CurrentScoreClasses(teacher.Id);
+            return await (from e in _unitOfWork.GenericRepository<Enroll>().Query()
+                          join c in classes on e.ClassSessionId equals (int?)c.Id
+                          where e.Status == EnrollStatus.Approved && e.SessionId == c.SessionId
+                              && e.SubjectId == c.SubjectId && !e.StudentScores.Any()
+                          select new TeacherEligibleEnrollViewModel
+                          {
+                              EnrollId = e.Id, StudentId = e.StudentId,
+                              SubjectId = c.SubjectId, ClassSessionId = c.Id
+                          }).ToListAsync();
         }
 
         // ============================================================
@@ -98,6 +94,10 @@ namespace SchoolProject.Servies
 
             ValidateTeacherPermission(teacher, classSession);
 
+            // Tab cũ có thể vẫn đang mở khi Admin chuyển học kỳ.
+            if (!await CurrentScoreClasses(teacher.Id).AnyAsync(c => c.Id == classSessionId))
+                throw new InvalidOperationException("Lớp này không còn thuộc học kỳ đang hoạt động.");
+
             // Bao gồm Approved, Completed và Failed.
             // Completed/Failed vẫn cần hiển thị điểm đã tổng kết.
             var enrolls = _unitOfWork
@@ -105,6 +105,7 @@ namespace SchoolProject.Servies
                 .GetAll()
                 .Where(x =>
                     x.ClassSessionId == classSessionId &&
+                    x.SessionId == classSession.SessionId &&
                     x.SubjectId == classSession.SubjectId &&
                     (
                         x.Status == EnrollStatus.Approved ||
@@ -181,39 +182,16 @@ namespace SchoolProject.Servies
         {
             var teacher = GetTeacher(userId);
 
-            var scores = _unitOfWork
-                .GenericRepository<StudentScore>()
-                .GetAll()
-                .ToList();
-
-            var result = new List<StudentScoreViewModel>();
-
-            foreach (var score in scores)
+            var classes = CurrentScoreClasses(teacher.Id);
+            var rows = await (from score in _unitOfWork.GenericRepository<StudentScore>().Query()
+                              join e in _unitOfWork.GenericRepository<Enroll>().Query() on score.EnrollId equals e.Id
+                              join c in classes on e.ClassSessionId equals (int?)c.Id
+                              where e.SessionId == c.SessionId && e.SubjectId == c.SubjectId
+                              select new { Score = score, c.SubjectId }).ToListAsync();
+            return rows.Select(row => new StudentScoreViewModel(row.Score)
             {
-                var enroll = _unitOfWork
-                    .GenericRepository<Enroll>()
-                    .GetById(score.EnrollId);
-
-                if (enroll == null ||
-                    !enroll.ClassSessionId.HasValue)
-                    continue;
-
-                var classSession = _unitOfWork
-                    .GenericRepository<ClassSession>()
-                    .GetById(enroll.ClassSessionId.Value);
-
-                if (classSession == null ||
-                    classSession.Status == ClassSessionStatus.Cancelled ||
-                    classSession.HomeroomTeacherId != teacher.Id)
-                    continue;
-
-                result.Add(new StudentScoreViewModel(score)
-                {
-                    SubjectId = classSession.SubjectId
-                });
-            }
-
-            return result;
+                SubjectId = row.SubjectId
+            }).ToList();
         }
 
         // ============================================================

@@ -191,7 +191,7 @@ namespace SchoolProject.Servies
             // Nhóm theo học kỳ
             var semesterGroups = enrolls
                 .GroupBy(x => x.SessionId)
-                .OrderBy(g => g.First().SessionStart);
+                .OrderBy(g => g.First().SessionStart).ThenBy(g => g.Key);
 
             foreach (var group in semesterGroups)
             {
@@ -217,13 +217,17 @@ namespace SchoolProject.Servies
                 return transcript;
             }
 
-            // Chính sách học lại hiện tại:
-            // Mỗi môn chỉ tính một lần, lấy điểm GPA cao nhất.
-            //
-            // Nếu trường quy định lấy lần học gần nhất,
-            // cần thay đổi chính sách này.
+            // Học lại và học cải thiện: chọn GPA tốt nhất rồi đến điểm hệ 10.
+            // Nếu cả hai bằng nhau, giữ lần sớm hơn. Điểm từng học kỳ vẫn nguyên vẹn.
             var countedRows = GpaCalculator.BestAttempts(completedSemesterRows,
                 x => x.SubjectId, x => x.Gpa, x => x.TotalScore).ToList();
+
+            var selected = countedRows.Select(x => (x.SessionId, x.SubjectId)).ToHashSet();
+            foreach (var term in transcript.Semesters.Where(x => x.IsCompleted))
+            {
+                foreach (var subject in term.Subjects)
+                    subject.CountsTowardCumulative = selected.Contains((term.SessionId, subject.SubjectId));
+            }
 
             var cumulative = Calculate(countedRows);
 

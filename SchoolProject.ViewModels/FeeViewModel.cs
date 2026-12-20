@@ -50,6 +50,8 @@ namespace SchoolProject.ViewModels
 
         public int SessionId { get; set; }
         public string? SessionName { get; set; }
+        public string? AcademicYear { get; set; }
+        public string? AttemptKind { get; set; }
         public decimal LateFee { get; set; }
         public decimal TotalAmount { get; set; }
         public DateTime? PaymentStartDate { get; set; }

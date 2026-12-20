@@ -18,5 +18,8 @@ namespace SchoolProject.ViewModels
         public bool IsPassed { get; set; }
 
         public bool HasFinalizedScore { get; set; }
+
+        // Chỉ có giá trị trên bảng điểm toàn khóa khi kỳ đã chốt đủ.
+        public bool? CountsTowardCumulative { get; set; }
     }
 }

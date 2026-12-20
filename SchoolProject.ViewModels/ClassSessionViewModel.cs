@@ -6,6 +6,8 @@ namespace SchoolProject.ViewModels
     {
         public int Id { get; set; }
 
+        public StudyAttemptViewModel? Attempt { get; set; }
+
         public int ClassId { get; set; }
         public string? ClassName { get; set; }
 

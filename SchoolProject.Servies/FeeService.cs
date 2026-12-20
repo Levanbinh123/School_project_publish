@@ -610,6 +610,31 @@ namespace SchoolProject.Servies
         }
 
 
+        private async Task<List<FeeViewModel>> StudentFeeViews(int studentId, List<Fee> fees)
+        {
+            if (fees.Count == 0) return new();
+            // Một truy vấn lịch sử cho cả danh sách, kể cả khi một môn có nhiều lần thu.
+            var latest = fees.Max(f => f.Session?.Start ?? DateTime.MinValue);
+            var history = await StudyAttemptHistory.LoadAsync(_unitOfWork, studentId, latest);
+            var views = new List<FeeViewModel>(fees.Count);
+            foreach (var group in fees.GroupBy(f => f.SessionId))
+            {
+                var term = group.First().Session;
+                var year = term?.AcademicYearInfo;
+                var previous = StudyAttemptHistory.Best(history.Where(h => h.Start < term?.Start));
+                foreach (var fee in group)
+                {
+                    views.Add(new FeeViewModel(fee)
+                    {
+                        AcademicYear = year == null ? null : $"{year.StartDate.Year}-{year.EndDate.Year}",
+                        AttemptKind = term == null ? null : StudyAttemptHistory.AttemptFor(
+                            previous.GetValueOrDefault(fee.SubjectId)).Kind
+                    });
+                }
+            }
+            return views;
+        }
+
         // ============================================================
         // STUDENT GET MY FEES
         // ============================================================
@@ -646,11 +671,11 @@ namespace SchoolProject.Servies
 
             var fees = feeRepository
                 .GetAll(filter: x =>
-                    x.StudentId == student.Id, include: q => q.Include(f => f.Subject).Include(f => f.Session))
+                    x.StudentId == student.Id, include: q => q.Include(f => f.Session).ThenInclude(s => s.AcademicYearInfo).Include(f => f.Subject))
                 .ToList();
 
 
-            var views = fees.Select(x => new FeeViewModel(x)).ToList();
+            var views = await StudentFeeViews(student.Id, fees);
             await StudentPaymentEvidenceService.AddMetadataAsync(_unitOfWork, fees, views, true);
             return views;
         }
@@ -694,7 +719,7 @@ namespace SchoolProject.Servies
             var fee = await feeRepository
                 .GetByIdAsync(x =>
                     x.Id == feeId &&
-                    x.StudentId == student.Id, include: q => q.Include(f => f.Subject).Include(f => f.Session));
+                    x.StudentId == student.Id, include: q => q.Include(f => f.Session).ThenInclude(s => s.AcademicYearInfo).Include(f => f.Subject));
 
             if (fee == null)
             {
@@ -702,9 +727,9 @@ namespace SchoolProject.Servies
             }
 
 
-            var view = new FeeViewModel(fee);
-            await StudentPaymentEvidenceService.AddMetadataAsync(_unitOfWork, new() { fee }, new() { view }, true);
-            return view;
+            var views = await StudentFeeViews(student.Id, new() { fee });
+            await StudentPaymentEvidenceService.AddMetadataAsync(_unitOfWork, new() { fee }, views, true);
+            return views.Single();
         }
     }
 }

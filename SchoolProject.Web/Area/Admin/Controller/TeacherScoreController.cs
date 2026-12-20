@@ -32,6 +32,13 @@ namespace SchoolProject.Controllers
                 ?? throw new UnauthorizedAccessException(
                     "Token không hợp lệ hoặc thiếu UserId.");
         }
+
+        [HttpGet("classes")]
+        public async Task<IActionResult> GetCurrentScoreClasses()
+        {
+            return Ok(await _studentScoreService.GetCurrentScoreClasses(GetUserId()));
+        }
+
         // ============================================================
         // POST: api/teacher/scores/class-session/5/calculate
         // Tính điểm toàn bộ sinh viên của một lớp học phần
