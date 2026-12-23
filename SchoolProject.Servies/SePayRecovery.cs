@@ -6,7 +6,6 @@ using SchoolProject.Models;
 using static SchoolProject.Servies.SePayGatewayReviewPolicy;
 
 namespace SchoolProject.Servies;
-namespace SchoolProject.Servies;
 
 public partial class SePayService
 {
