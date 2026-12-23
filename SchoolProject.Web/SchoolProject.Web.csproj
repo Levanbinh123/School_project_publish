@@ -5,43 +5,72 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>schoolproject-web-5b0f9a3e</UserSecretsId>
-	  <UseAppHost>false</UseAppHost>
+    <UseAppHost>false</UseAppHost>
   </PropertyGroup>
 
+  <!-- Thư viện NuGet -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.3" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="8.0.13" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="8.0.26">
+    <PackageReference
+      Include="Microsoft.AspNetCore.Authentication.JwtBearer"
+      Version="8.0.3" />
+
+    <PackageReference
+      Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore"
+      Version="8.0.13" />
+
+    <PackageReference
+      Include="Microsoft.EntityFrameworkCore.Tools"
+      Version="8.0.26">
       <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <IncludeAssets>
+        runtime; build; native; contentfiles; analyzers; buildtransitive
+      </IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.VisualStudio.Web.CodeGeneration.Design" Version="8.0.23" />
-    <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="8.0.3" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
-  </ItemGroup>
-    <ItemGroup>
-  <EmbeddedResource Include="Reports/Fonts/*.ttf"
-    LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
 
-  <EmbeddedResource Include="Reports/Fonts/*.map"
-    LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
-</ItemGroup>
+    <PackageReference
+      Include="Microsoft.VisualStudio.Web.CodeGeneration.Design"
+      Version="8.0.23" />
+
+    <PackageReference
+      Include="Pomelo.EntityFrameworkCore.MySql"
+      Version="8.0.3" />
+
+    <PackageReference
+      Include="SixLabors.ImageSharp"
+      Version="3.1.12" />
+  </ItemGroup>
+
+  <!-- Tham chiếu các Project -->
   <ItemGroup>
-    <ProjectReference Include="..\SchoolProject.Models\SchoolProject.Models.csproj" />
-    <ProjectReference Include="..\SchoolProject.Repositories\SchoolProject.Repositories.csproj" />
-    <ProjectReference Include="..\SchoolProject.Servies\SchoolProject.Servies.csproj" />
-    <ProjectReference Include="..\SchoolProject.Utilities\SchoolProject.Utilities.csproj" />
-    <ProjectReference Include="..\SchoolProject.ViewModels\SchoolProject.ViewModels.csproj" />
+    <ProjectReference
+      Include="..\SchoolProject.Models\SchoolProject.Models.csproj" />
+
+    <ProjectReference
+      Include="..\SchoolProject.Repositories\SchoolProject.Repositories.csproj" />
+
+    <ProjectReference
+      Include="..\SchoolProject.Servies\SchoolProject.Servies.csproj" />
+
+    <ProjectReference
+      Include="..\SchoolProject.Utilities\SchoolProject.Utilities.csproj" />
+
+    <ProjectReference
+      Include="..\SchoolProject.ViewModels\SchoolProject.ViewModels.csproj" />
   </ItemGroup>
 
+  <!-- Thư mục Admin -->
   <ItemGroup>
     <Folder Include="Area\Admin\Data\" />
     <Folder Include="Area\Admin\Models\" />
   </ItemGroup>
 
-  <!-- Embedded, open-license Unicode fonts; no remote font or PDF service. -->
+  <!-- Nhúng font tiếng Việt phục vụ xuất PDF -->
   <ItemGroup>
-    <EmbeddedResource Include="Reports/Fonts/*.ttf" LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="Reports/Fonts/*.map" LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Reports/Fonts/*.ttf"
+      LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
+
+    <EmbeddedResource Include="Reports/Fonts/*.map"
+      LogicalName="SchoolProject.Web.Reports.Fonts.%(Filename)%(Extension)" />
   </ItemGroup>
+
 </Project>
