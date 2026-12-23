@@ -385,6 +385,11 @@ builder.Services.AddScoped<
 builder.Services.AddScoped<IMajorService, MajorService>();
 builder.Services.Configure<SePaySettings>(
     builder.Configuration.GetSection("SePay"));
+builder.Services.AddScoped<SePayService>();
+builder.Services.AddHttpClient("SePayRecovery", c => { c.Timeout = TimeSpan.FromSeconds(12); c.MaxResponseContentBufferSize = 524288; })
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+if (builder.Configuration.GetValue<bool>("SePay:RecoveryEnabled"))
+    builder.Services.AddHostedService<SePayRecoveryWorker>();
 builder.Services.AddScoped<ISePayService, SePayService>();
 builder.Services.AddScoped<StudentPaymentEvidenceService>();
 builder.Services.AddHttpClient<SePayVerificationService>(client =>

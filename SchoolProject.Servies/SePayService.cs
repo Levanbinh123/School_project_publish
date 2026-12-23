@@ -13,7 +13,7 @@ using System.Text.Json;
 
 namespace SchoolProject.Servies
 {
-    public class SePayService : ISePayService
+    public partial class SePayService : ISePayService
     {
         private readonly IUnitOfWork _unitOfWork;
         private readonly SePaySettings _settings;
@@ -461,7 +461,7 @@ namespace SchoolProject.Servies
                 false,
                 payment.FeeId,
                 "Đã quay lại từ SePay. " +
-                "Hệ thống đang chờ IPN xác nhận thanh toán."
+                "Hệ thống đang xác minh thanh toán. Nếu đã chuyển tiền, vui lòng không thanh toán lại."
             );
         }
 

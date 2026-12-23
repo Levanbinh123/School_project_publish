@@ -145,7 +145,7 @@ namespace SchoolProject.Web.Area.Admin.Controller
                     frontendUrl,
                     new Dictionary<string, string>
                     {
-                        ["status"] = result.Success ? "success" : "failed",
+                        ["status"] = result.Success ? "success" : (result.FeeId > 0 && resultType == "success" ? "pending" : "failed"),
                         ["feeId"] = result.FeeId.ToString(),
                         ["invoice"] = invoice,
                         ["message"] = result.Message,
