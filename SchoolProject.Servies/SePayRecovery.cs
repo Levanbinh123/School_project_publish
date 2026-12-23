@@ -1,8 +1,11 @@
+
+using Microsoft.Extensions.Logging;
 using System.Text;
 using System.Text.Json;
 using SchoolProject.Models;
 using static SchoolProject.Servies.SePayGatewayReviewPolicy;
 
+namespace SchoolProject.Servies;
 namespace SchoolProject.Servies;
 
 public partial class SePayService
