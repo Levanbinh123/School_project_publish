@@ -18,6 +18,7 @@ using SchoolProject.Models;
 using static SchoolProject.Servies.SePayGatewayReviewPolicy;
 using SchoolProject.Repositories;
 using SchoolProject.Servies;
+
 using SchoolProject.Servies.Academiyear;
 using SchoolProject.Utilities;
 using SchoolProject.ViewModels;
@@ -396,6 +397,7 @@ builder.Services.AddHttpClient("SePayRecovery", c => { c.Timeout = TimeSpan.From
 if (builder.Configuration.GetValue<bool>("SePay:RecoveryEnabled"))
     builder.Services.AddHostedService<SePayRecoveryWorker>();
 builder.Services.AddScoped<ISePayService, SePayService>();
+builder.Services.AddScoped<IYearMinutes, SchoolProject.Web.Reports.YearMinutesService>();
 builder.Services.AddScoped<StudentPaymentEvidenceService>();
 builder.Services.AddHttpClient<SePayVerificationService>(client =>
     client.Timeout = TimeSpan.FromSeconds(12))

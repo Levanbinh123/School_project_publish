@@ -12,13 +12,15 @@ namespace SchoolProject.Servies.Academiyear
     public class AcademicYearService : IAcademicYearService
     {
         private readonly IUnitOfWork _unitOfWork;
+        private readonly IYearMinutes _minutes;
         private readonly IFileStorageService _fileStorage;
 
         public AcademicYearService(
             IUnitOfWork unitOfWork,
-            IFileStorageService fileStorage)
+            IFileStorageService fileStorage, IYearMinutes minutes)
         {
             _unitOfWork = unitOfWork;
+            _minutes = minutes;
             _fileStorage = fileStorage;
         }
 
@@ -311,6 +313,7 @@ namespace SchoolProject.Servies.Academiyear
 
             try
             {
+                await _minutes.LockAsync(id);
                 var repository =
                     _unitOfWork.GenericRepository<AcademicYearModel>();
 
@@ -422,6 +425,7 @@ namespace SchoolProject.Servies.Academiyear
                 academicYear.ClosedAt = DateTime.UtcNow;
                 academicYear.CloseConfirmation = vm.Confirmation.Trim();
                 academicYear.CloseSignature = uploadedSignatureKey;
+                await _minutes.ArchiveAsync(academicYear, signatureBytes, vm.PreviewToken);
 
                 academicYear.Status = AcademicYearStatus.Closed;
                 academicYear.IsCurrent = false;

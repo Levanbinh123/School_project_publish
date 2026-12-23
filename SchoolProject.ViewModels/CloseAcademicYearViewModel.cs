@@ -4,6 +4,8 @@ namespace SchoolProject.ViewModels
 {
     public class CloseAcademicYearViewModel
     {
+        public string? PreviewToken { get; set; }
+
         [Required]
         public bool? ConfirmReviewed { get; set; }
 

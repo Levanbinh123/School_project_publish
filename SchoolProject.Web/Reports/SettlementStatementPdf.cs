@@ -8,7 +8,7 @@ namespace SchoolProject.Web.Reports;
 
 /// <summary>Small, dependency-free A4 report writer. Embeds Noto Sans (OFL) and a Unicode map.
 /// All dynamic text is hex-encoded, not inserted as raw PDF instructions.</summary>
-public static class SettlementStatementPdf
+public static partial class SettlementStatementPdf
 {
     private static readonly CultureInfo Vi = CultureInfo.GetCultureInfo("vi-VN");
     private static readonly Lazy<Font> Regular = new(() => new Font("Regular"));
@@ -150,7 +150,7 @@ public static class SettlementStatementPdf
         }
     }
 
-    private sealed class Layout
+    private sealed partial class Layout
     {
         private const double W = 595.28, H = 841.89, Left = 42, Right = W - 42, Bottom = 55, Line = 14;
         private const double Column = 220;
@@ -165,7 +165,7 @@ public static class SettlementStatementPdf
             if (_y - space < Bottom)
             {
                 _pages.Add(new()); _y = H - 40;
-                Text(Page, "PHIẾU ĐỐI SOÁT (TIẾP THEO) | " + _code, Left, _y - 11, 10, true);
+                Text(Page, (_code.StartsWith("BBNH-") ? "BIÊN BẢN NĂM HỌC | " : "PHIẾU ĐỐI SOÁT (TIẾP THEO) | ") + _code, Left, _y - 11, 10, true);
                 _y -= 24; Rule(_y); _y -= 9;
             }
         }
@@ -256,11 +256,12 @@ public static class SettlementStatementPdf
             var pdf = new Pdf();
             int catalog = pdf.Add(""), tree = pdf.Add("");
             int reg = Regular.Value.Embed(pdf, _reg), bold = Bold.Value.Embed(pdf, _bold);
+            var extra = ImageResource(pdf);
             var pageIds = new List<int>();
             foreach (var page in _pages)
             {
                 int stream = pdf.Stream(Encoding.ASCII.GetBytes(page.ToString()));
-                pageIds.Add(pdf.Add($"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {N(W)} {N(H)}] /Resources << /Font << /F1 {reg} 0 R /F2 {bold} 0 R >> >> /Contents {stream} 0 R >>"));
+                pageIds.Add(pdf.Add($"<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {N(W)} {N(H)}] /Resources << /Font << /F1 {reg} 0 R /F2 {bold} 0 R >> {extra} >> /Contents {stream} 0 R >>"));
             }
             pdf.Set(catalog, $"<< /Type /Catalog /Pages {tree} 0 R >>");
             pdf.Set(tree, $"<< /Type /Pages /Count {pageIds.Count} /Kids [{string.Join(" ", pageIds.Select(x => x + " 0 R"))}] >>");
